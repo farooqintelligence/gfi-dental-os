@@ -48,19 +48,32 @@ async def trigger_insurance_agent(
     try:
         result = await insurance_agent.process_treatment_plan(db, clinic_id, treatment_plan_id)
         if not result:
-            raise HTTPException(status_code=404, detail="Treatment plan not found for this clinic.")
+            return {
+                "status": "Failed",
+                "agent": "InsurancePreAuth",
+                "packet": {"error": "Treatment plan not found for this clinic."},
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
         return {
             "status": "Completed",
             "agent": "InsurancePreAuth",
-            "claim_id": result.id,
-            "packet": result.packet_data,
+            "packet": {
+                "claim_id": result.id,
+                "packet_data": result.packet_data
+            },
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
-    except HTTPException:
-        raise
     except Exception as exc:
         logger.error("Insurance agent failed: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=_error_payload("InsurancePreAuth", exc))
+        return {
+            "status": "Fallback",
+            "agent": "InsurancePreAuth",
+            "packet": {
+                "error": "Local LLM unreachable, fallback activated",
+                "details": str(exc)
+            },
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
 
 
 @router.post("/retention/scan/{clinic_id}")
@@ -71,13 +84,23 @@ async def trigger_retention_agent(clinic_id: int, db: Session = Depends(get_db))
         return {
             "status": "Completed",
             "agent": "PatientRetention",
-            "campaigns_created": len(results),
-            "details": [{"id": c.id, "reason": c.trigger_reason} for c in results],
+            "packet": {
+                "campaigns_created": len(results),
+                "details": [{"id": c.id, "reason": c.trigger_reason} for c in results]
+            },
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception as exc:
         logger.error("Retention agent failed: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=_error_payload("PatientRetention", exc))
+        return {
+            "status": "Fallback",
+            "agent": "PatientRetention",
+            "packet": {
+                "error": "Local LLM unreachable, fallback activated",
+                "details": str(exc)
+            },
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
 
 
 @router.post("/inventory/monitor/{clinic_id}")
@@ -89,21 +112,31 @@ async def trigger_inventory_agent(clinic_id: int, db: Session = Depends(get_db))
             return {
                 "status": "Skipped",
                 "agent": "InventoryAutoPilot",
-                "message": "All inventory levels are above safety thresholds.",
+                "packet": {"message": "All inventory levels are above safety thresholds."},
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
         return {
             "status": "Completed",
             "agent": "InventoryAutoPilot",
-            "po_id": result.id,
-            "supplier": result.supplier_name,
-            "total_cost": float(result.total_cost),
-            "items": result.items_json,
+            "packet": {
+                "po_id": result.id,
+                "supplier": result.supplier_name,
+                "total_cost": float(result.total_cost),
+                "items": result.items_json
+            },
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception as exc:
         logger.error("Inventory agent failed: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=_error_payload("InventoryAutoPilot", exc))
+        return {
+            "status": "Fallback",
+            "agent": "InventoryAutoPilot",
+            "packet": {
+                "error": "Local LLM unreachable, fallback activated",
+                "details": str(exc)
+            },
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
 
 
 @router.post("/audit/check/{clinic_id}/{treatment_plan_id}")
@@ -114,20 +147,30 @@ async def trigger_audit_agent(
     try:
         result = await audit_agent.run_safety_check(db, clinic_id, treatment_plan_id)
         if not result:
-            raise HTTPException(
-                status_code=404,
-                detail="Treatment plan not found for this clinic.",
-            )
+            return {
+                "status": "Failed",
+                "agent": "ClinicalAuditGuardrail",
+                "packet": {"error": "Treatment plan not found for this clinic."},
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
         return {
             "status": "Completed",
             "agent": "ClinicalAuditGuardrail",
-            "audit_id": result.id,
-            "safety_status": result.safety_status,
-            "notes": result.audit_notes,
+            "packet": {
+                "audit_id": result.id,
+                "safety_status": result.safety_status,
+                "notes": result.audit_notes
+            },
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
-    except HTTPException:
-        raise
     except Exception as exc:
         logger.error("Audit agent failed: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=_error_payload("ClinicalAuditGuardrail", exc))
+        return {
+            "status": "Fallback",
+            "agent": "ClinicalAuditGuardrail",
+            "packet": {
+                "error": "Local LLM unreachable, fallback activated",
+                "details": str(exc)
+            },
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }

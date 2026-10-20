@@ -1,4 +1,6 @@
-private_uploads/
+venv/
+__pycache__/
+*.pyc
+node_modules/
 .env
-.env.*
-!.env.example
+gfi-analysis.json

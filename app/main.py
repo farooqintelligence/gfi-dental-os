@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import appointments, auth, patients, treatments
-from app.api.v1 import ai_workflows, agent_swarm, claims_clearinghouse, ecah_engine, fleet_sync, license_reviews, telephony_mesh, agents, clinical
+from app.api.v1 import ai_workflows, agent_swarm, claims_clearinghouse, ecah_engine, ecah, fleet_sync, license_reviews, telephony_mesh, agents, clinical, enterprise
 from app.core.database import Base, engine, ensure_multitenant_schema
 from app.models import models
 
@@ -46,6 +46,8 @@ app.include_router(agent_swarm.router)
 app.include_router(telephony_mesh.router)
 app.include_router(agents.router, prefix="/api/v1")
 app.include_router(clinical.router, prefix="/api/v1")
+app.include_router(enterprise.router)
+app.include_router(ecah.router)
 
 
 @app.get("/", tags=["Health"])

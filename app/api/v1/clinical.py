@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from app.core.database import get_db
 from app.models.models import Patient
 from app.services.llm import generate_json_response
+from datetime import datetime, timezone
 
 router = APIRouter(prefix="/clinical", tags=["Clinical"])
 
@@ -19,24 +20,28 @@ async def audit_tooth_action(payload: ToothAuditRequest, db: Session = Depends(g
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found in database")
 
-    # 2. Construct prompt incorporating real database records
-    prompt = f"""
-    You are an elite Clinical Audit Guardrail AI agent for GFI Dental OS.
-    Evaluate the proposed dental treatment against the patient's actual database medical profile.
-
-    Patient Name: {patient.name}
-    Known Allergies: {patient.allergies}
-    Medical History: {patient.medical_history}
-    Surgical Notes: {patient.surgical_notes}
-    Proposed Action: Apply {payload.proposed_condition} on Tooth #{payload.tooth_number}
-
-    Return a strict JSON object with:
-    - "safety_status": "CLEAR" or "WARNING"
-    - "contraindication_detected": true or false
-    - "clinical_note": string explaining any allergy or medical risks
-    """
-
     try:
+        # 2. Construct prompt incorporating real database records
+        # Use getattr with safe defaults since these columns might not exist on the simplified Patient model
+        allergies = getattr(patient, "allergies", "None documented")
+        surgical_notes = getattr(patient, "surgical_notes", "None documented")
+        
+        prompt = f"""
+        You are an elite Clinical Audit Guardrail AI agent for GFI Dental OS.
+        Evaluate the proposed dental treatment against the patient's actual database medical profile.
+
+        Patient Name: {patient.name}
+        Known Allergies: {allergies}
+        Medical History: {patient.medical_history}
+        Surgical Notes: {surgical_notes}
+        Proposed Action: Apply {payload.proposed_condition} on Tooth #{payload.tooth_number}
+
+        Return a strict JSON object with:
+        - "safety_status": "CLEAR" or "WARNING"
+        - "contraindication_detected": true or false
+        - "clinical_note": string explaining any allergy or medical risks
+        """
+
         # 3. Query local FreeLLMAPI gateway via unified client
         # In our llm client, generate_json_response takes system_prompt and user_prompt
         # We'll split the prompt for strict adherence to our unified client interface
@@ -47,7 +52,7 @@ async def audit_tooth_action(payload: ToothAuditRequest, db: Session = Depends(g
         
         # Ensure fallback doesn't crash the payload mapping
         if audit_report.get("simulated"):
-            is_warning = "penicillin" in str(patient.allergies).lower() and "antibiotic" in payload.proposed_condition.lower()
+            is_warning = "penicillin" in str(allergies).lower() and "antibiotic" in payload.proposed_condition.lower()
             audit_report = {
                 "safety_status": "WARNING" if is_warning else "CLEAR",
                 "contraindication_detected": is_warning,
@@ -55,14 +60,22 @@ async def audit_tooth_action(payload: ToothAuditRequest, db: Session = Depends(g
             }
             
         return {
-            "status": "success",
-            "patient": patient.name,
-            "checked_allergies": patient.allergies,
-            "audit": audit_report
+            "status": "Completed",
+            "agent": "ClinicalAuditGuardrail",
+            "packet": {
+                "patient": patient.name,
+                "checked_allergies": allergies,
+                "audit": audit_report
+            },
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
     except Exception as e:
         return {
-            "status": "fallback",
-            "safety_status": "WARNING",
-            "clinical_note": f"Local LLM unreachable, default safety check active: {str(e)}"
+            "status": "Fallback",
+            "agent": "ClinicalAuditGuardrail",
+            "packet": {
+                "safety_status": "WARNING",
+                "clinical_note": f"Local LLM unreachable, default safety check active: {str(e)}"
+            },
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }

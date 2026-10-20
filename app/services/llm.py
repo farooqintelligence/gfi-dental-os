@@ -4,11 +4,11 @@ from openai import AsyncOpenAI
 from typing import Dict, Any
 
 # Load configuration from environment
-# Defaults to localhost:3001/v1 for the FreeLLMAPI local proxy
-OPENAI_API_BASE = os.environ.get("OPENAI_API_BASE", "http://localhost:3001/v1")
+# Defaults to localhost:8000/v1 for the local LLM gateway
+OPENAI_API_BASE = os.environ.get("OPENAI_API_BASE", "http://localhost:8000/v1")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "freellmapi-local-token")
-# Fallback to a fast model name if needed, but local proxies often ignore the model param
-DEFAULT_MODEL = os.environ.get("LLM_MODEL", "gpt-3.5-turbo")
+# Fallback to a fast model name if needed
+DEFAULT_MODEL = os.environ.get("LLM_MODEL", "llama3")
 
 # Initialize the unified async client
 llm_client = AsyncOpenAI(

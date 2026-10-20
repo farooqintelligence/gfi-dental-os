@@ -30,7 +30,7 @@ async def register_user(
     clinic_name: str = Form(..., min_length=1, max_length=200),
     dental_license_number: str = Form(..., min_length=4, max_length=32),
     issuing_council: str = Form(..., min_length=2, max_length=120),
-    license_certificate: UploadFile = File(...),
+    license_certificate: UploadFile | None = File(default=None),
     clinic_mobile: str | None = Form(default=None),
     clinic_operating_hours: str | None = Form(default=None, max_length=2000),
     clinic_scheduling_context: str | None = Form(default=None, max_length=4000),

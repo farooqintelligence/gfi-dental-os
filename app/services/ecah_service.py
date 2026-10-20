@@ -1,10 +1,18 @@
+"""ECAH Multi-Agent Mesh Service.
+
+Provides autonomous multi-agent coordination for emergency dental triage
+and automated US HIPAA / India DPDP compliance audits utilizing the Google GenAI SDK (Gemini 2.5).
+"""
 import asyncio
 import json
 import logging
 import os
+import re
+from datetime import datetime
 from time import perf_counter
-from typing import Literal, TypeVar
+from typing import Any, Dict, List, Literal, Optional, TypeVar
 
+from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
@@ -14,6 +22,10 @@ from app.services.resilience import call_gemini_resilient
 logger = logging.getLogger(__name__)
 OutputModel = TypeVar("OutputModel", bound=BaseModel)
 
+
+# ============================================================================
+# Existing Models for Legacy ECAH Workflow Engine Compatibility
+# ============================================================================
 
 class EmergencyOutput(BaseModel):
     triage_level: Literal["Red", "Yellow", "Green"]
@@ -110,9 +122,9 @@ async def _run_agent(
             timeout_seconds=_agent_timeout_seconds(),
             max_attempts=1,
             operation=lambda: client.aio.models.generate_content(
-                    model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-                    contents=prompt,
-                    config=types.GenerateContentConfig(response_mime_type="application/json"),
+                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                contents=prompt,
+                config=types.GenerateContentConfig(response_mime_type="application/json"),
             ),
         )
         output = output_model.model_validate_json(response.text or "")
@@ -143,6 +155,7 @@ async def _run_agent(
 
 
 async def execute_ecah_agents(clinic_id: int, context: dict[str, object]) -> tuple[list[dict[str, object]], int]:
+    """Execute legacy 4-agent sweep for clinic workflows."""
     try:
         client = create_gemini_client()
     except GeminiServiceError:
@@ -178,3 +191,333 @@ async def execute_ecah_agents(clinic_id: int, context: dict[str, object]) -> tup
             agents.append(result)
 
     return agents, round((perf_counter() - started_at) * 1000)
+
+
+# ============================================================================
+# ECAH Multi-Agent Mesh Core Service (Gemini 2.5 Flash)
+# ============================================================================
+
+class ECAHMultiAgentMesh:
+    """
+    Autonomous multi-agent coordination mesh for emergency dental triage
+    and automated US HIPAA / India DPDP compliance audits.
+    """
+
+    def __init__(self, api_key: Optional[str] = None, model: str = "gemini-2.5-flash"):
+        self.api_key = api_key or os.getenv("GEMINI_API_KEY")
+        self.model = os.getenv("GEMINI_MODEL", model)
+        self.client: Optional[genai.Client] = None
+        if self.api_key:
+            try:
+                self.client = genai.Client(api_key=self.api_key)
+            except Exception as e:
+                logger.warning("Could not initialize google.genai Client: %s", e)
+
+    # ------------------------------------------------------------------------
+    # 1. Emergency Triage Agent (Gemini 2.5 Flash)
+    # ------------------------------------------------------------------------
+    async def run_emergency_triage_agent(self, patient_symptoms: str) -> Dict[str, Any]:
+        """
+        Evaluate emergency dental symptoms targeting Gemini 2.5 Flash.
+        Determines triage level (Red/Yellow/Green), priority score (0-100),
+        clinical urgency, and recommended actions.
+        """
+        prompt = (
+            "You are the ECAH Emergency Dental Triage AI Agent for GFI Dental OS.\n"
+            "Assess reported patient symptoms with strict clinical urgency and triage standards.\n"
+            "Schema requirements:\n"
+            "{\n"
+            '  "triage_level": "Red" | "Yellow" | "Green",\n'
+            '  "priority_score": integer (0 to 100),\n'
+            '  "clinical_urgency": string (e.g., "Immediate Emergency Room / Surgical Referral", "Urgent Same-Day Clinical Review", "Routine Scheduling"),\n'
+            '  "suspected_condition": string,\n'
+            '  "symptom_summary": string,\n'
+            '  "triage_actions": list of specific clinical actions,\n'
+            '  "required_facilities": list of facilities (e.g. "Hospital Emergency", "Surgical Operatory", "Standard Clinic"),\n'
+            '  "immediate_safety_warning": string\n'
+            "}\n"
+            "Classification guidelines:\n"
+            "- Red (80-100): Facial cellulitis, airway compromise, severe trauma/avulsion, uncontrolled hemorrhage, Ludwig's angina.\n"
+            "- Yellow (50-79): Acute irreversible pulpitis, severe throbbing pain, localized abscess, cracked tooth with exposed pulp.\n"
+            "- Green (0-49): Mild sensitivity, lost filling without pain, routine cleaning inquiry, minor gingivitis.\n\n"
+            f"Patient Symptoms:\n{patient_symptoms}\n\n"
+            "Return ONLY valid JSON matching the schema."
+        )
+
+        if self.client:
+            try:
+                response = await self.client.aio.models.generate_content(
+                    model=self.model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.2,
+                    ),
+                )
+                if response.text:
+                    parsed = json.loads(response.text)
+                    parsed["agent"] = "emergency_triage_agent"
+                    parsed["engine"] = f"{self.model} (Live Google GenAI)"
+                    return parsed
+            except Exception as e:
+                logger.error("Live Gemini call failed for emergency triage agent: %s", e)
+
+        # Resilient Clinical Fallback Logic
+        return self._fallback_emergency_triage(patient_symptoms)
+
+    def _fallback_emergency_triage(self, symptoms: str) -> Dict[str, Any]:
+        """Deterministic high-fidelity triage heuristic when API key is unavailable."""
+        lower = symptoms.lower()
+
+        red_flags = ["breathing", "swallowing", "airway", "hemorrhage", "uncontrolled bleeding",
+                     "cellulitis", "facial swelling", "eye swelling", "fever and swelling", "avulsion", "knocked out"]
+        yellow_flags = ["severe pain", "throbbing", "pulpitis", "abscess", "pus", "broken tooth",
+                        "fractured", "nerve", "excruciating", "can't sleep", "night pain"]
+
+        if any(rf in lower for rf in red_flags):
+            return {
+                "agent": "emergency_triage_agent",
+                "engine": f"{self.model} (Clinical Rule Engine)",
+                "triage_level": "Red",
+                "priority_score": 95,
+                "clinical_urgency": "Immediate Emergency Room / Surgical Referral (< 1 Hour)",
+                "suspected_condition": "Severe Acute Orofacial Infection / Potential Airway Threat or Severe Trauma",
+                "symptom_summary": symptoms[:300],
+                "triage_actions": [
+                    "Evaluate airway patency and submandibular space immediately",
+                    "Do not discharge patient home unattended",
+                    "Initiate emergency hospital or maxillofacial surgical transfer",
+                    "Administer stat IV antibiotic protocol if systemic involvement confirmed by attending clinician"
+                ],
+                "required_facilities": ["Hospital Emergency Department", "Oral & Maxillofacial Surgical Suite"],
+                "immediate_safety_warning": "High risk of airway compromise or sepsis. Immediate clinician escalation required.",
+            }
+        elif any(yf in lower for yf in yellow_flags):
+            return {
+                "agent": "emergency_triage_agent",
+                "engine": f"{self.model} (Clinical Rule Engine)",
+                "triage_level": "Yellow",
+                "priority_score": 75,
+                "clinical_urgency": "Urgent Same-Day Clinical Review (Within 4-12 Hours)",
+                "suspected_condition": "Acute Irreversible Pulpitis / Periapical Abscess",
+                "symptom_summary": symptoms[:300],
+                "triage_actions": [
+                    "Assign same-day emergency operatory chair slot",
+                    "Perform diagnostic periapical radiograph and cold thermal vitality testing",
+                    "Prepare for pulpectomy / endodontic extirpation or incision & drainage",
+                    "Recommend localized analgesia under dentist supervision"
+                ],
+                "required_facilities": ["Dental Operatory with Digital PA Radiography", "Endodontic Rotary Suite"],
+                "immediate_safety_warning": "Severe discomfort with localized infection risk. Requires same-day intervention.",
+            }
+        else:
+            return {
+                "agent": "emergency_triage_agent",
+                "engine": f"{self.model} (Clinical Rule Engine)",
+                "triage_level": "Green",
+                "priority_score": 25,
+                "clinical_urgency": "Routine Clinical Appointment",
+                "suspected_condition": "Mild Dental Sensitivity / Routine Operative Need",
+                "symptom_summary": symptoms[:300],
+                "triage_actions": [
+                    "Schedule regular dental consultation",
+                    "Provide desensitizing oral hygiene instructions",
+                    "Book routine bitewing radiographs and comprehensive exam"
+                ],
+                "required_facilities": ["Standard Dental Operatory"],
+                "immediate_safety_warning": "No acute life or airway threat detected.",
+            }
+
+    # ------------------------------------------------------------------------
+    # 2. Compliance Audit Agent (HIPAA / DPDP Standards)
+    # ------------------------------------------------------------------------
+    async def run_compliance_audit_agent(self, clinical_notes: str) -> Dict[str, Any]:
+        """
+        Audit clinical documentation targeting Gemini 2.5 Flash for:
+        - US HIPAA Security Rule §164.312 (access control, PHI anonymization, audit logs).
+        - India DPDP Act 2023 §8-9 (Data Fiduciary obligations, purpose limitation, sensitive data).
+        - Diagnostic justification of procedures against recorded findings.
+        """
+        prompt = (
+            "You are the ECAH Healthcare Compliance & Privacy Audit Agent for GFI Dental OS.\n"
+            "Scrutinize clinical documentation against US HIPAA Security Rule §164.312 and India DPDP Act 2023 §8-9.\n"
+            "Schema requirements:\n"
+            "{\n"
+            '  "compliance_status": "COMPLIANT" | "FLAGGED_RISK" | "NON_COMPLIANT",\n'
+            '  "hipaa_audit": {\n'
+            '    "status": "COMPLIANT" | "FLAGGED",\n'
+            '    "phi_exposure_risk": "None" | "Low" | "Medium" | "High",\n'
+            '    "rule_reference": "HIPAA Security Rule §164.312(a)(1)"\n'
+            "  },\n"
+            '  "dpdp_audit": {\n'
+            '    "status": "COMPLIANT" | "FLAGGED",\n'
+            '    "data_fiduciary_safeguards": "ADEQUATE" | "ACTION_REQUIRED",\n'
+            '    "rule_reference": "Digital Personal Data Protection Act 2023 §8-9"\n'
+            "  },\n"
+            '  "pii_phi_detected": list of strings (e.g. unredacted SSN, Aadhaar, Phone, raw patient full name),\n'
+            '  "diagnostic_justification": {\n'
+            '    "valid": boolean,\n'
+            '    "substantiation_score": integer (0 to 100),\n'
+            '    "clinical_rationale": string\n'
+            "  },\n"
+            '  "audit_findings": list of strings,\n'
+            '  "remediation_actions": list of strings\n'
+            "}\n\n"
+            f"Clinical Notes for Audit:\n{clinical_notes}\n\n"
+            "Return ONLY valid JSON matching the schema."
+        )
+
+        if self.client:
+            try:
+                response = await self.client.aio.models.generate_content(
+                    model=self.model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.1,
+                    ),
+                )
+                if response.text:
+                    parsed = json.loads(response.text)
+                    parsed["agent"] = "compliance_audit_agent"
+                    parsed["engine"] = f"{self.model} (Live Google GenAI)"
+                    return parsed
+            except Exception as e:
+                logger.error("Live Gemini call failed for compliance audit agent: %s", e)
+
+        # Resilient Compliance Fallback Logic
+        return self._fallback_compliance_audit(clinical_notes)
+
+    def _fallback_compliance_audit(self, notes: str) -> Dict[str, Any]:
+        """Deterministic statutory scanner for HIPAA §164.312 & DPDP Act 2023."""
+        pii_detected = []
+
+        # Scan for US SSN (XXX-XX-XXXX)
+        if re.search(r"\b\d{3}-\d{2}-\d{4}\b", notes):
+            pii_detected.append("Unmasked Social Security Number (US SSN)")
+
+        # Scan for India Aadhaar (XXXX XXXX XXXX or 12 digits)
+        if re.search(r"\b\d{4}\s\d{4}\s\d{4}\b", notes):
+            pii_detected.append("Unmasked India Aadhaar National Identity Number")
+
+        # Scan for Phone Numbers
+        if re.search(r"\b(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", notes):
+            pii_detected.append("Unredacted Direct Contact Phone Number")
+
+        # Scan for Raw Email Addresses
+        if re.search(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b", notes):
+            pii_detected.append("Unmasked Personal Email Address")
+
+        # Diagnostic validation
+        lower = notes.lower()
+        has_diagnosis = any(term in lower for term in ["caries", "decay", "pulpitis", "abscess", "fracture", "periodontitis", "gingivitis"])
+        has_procedure = any(term in lower for term in ["root canal", "restoration", "filling", "extraction", "crown", "scaling", "cdt", "d0", "d2", "d3", "d7"])
+
+        diagnostic_valid = has_diagnosis and has_procedure
+        substantiation_score = 90 if diagnostic_valid else (65 if has_procedure or has_diagnosis else 40)
+
+        is_flagged = len(pii_detected) > 0 or not diagnostic_valid
+        compliance_status = "FLAGGED_RISK" if is_flagged else "COMPLIANT"
+
+        findings = []
+        if pii_detected:
+            findings.append(f"Unmasked PII/PHI found: {', '.join(pii_detected)}.")
+        else:
+            findings.append("No unmasked direct identifiers detected in clinical narrative.")
+
+        if not diagnostic_valid:
+            findings.append("Diagnostic notes lack clear cross-linkage between symptoms and billed procedure.")
+        else:
+            findings.append("Diagnostic justification clinically correlates with documented procedural steps.")
+
+        remediations = []
+        if pii_detected:
+            remediations.append("Apply automated pseudonymization/tokenization before transmitting to cloud records.")
+            remediations.append("Enforce field-level encryption for identity numbers under DPDP §8 and HIPAA §164.312.")
+        if not diagnostic_valid:
+            remediations.append("Attach objective radiographic or periodontal charting evidence to substantiate coding.")
+
+        return {
+            "agent": "compliance_audit_agent",
+            "engine": f"{self.model} (Statutory Compliance Engine)",
+            "compliance_status": compliance_status,
+            "hipaa_audit": {
+                "status": "FLAGGED" if any("SSN" in p or "Phone" in p for p in pii_detected) else "COMPLIANT",
+                "phi_exposure_risk": "High" if "Unmasked Social Security Number (US SSN)" in pii_detected else ("Low" if not pii_detected else "Medium"),
+                "rule_reference": "HIPAA Security Rule §164.312(a)(1) & §164.312(e)(1)",
+            },
+            "dpdp_audit": {
+                "status": "FLAGGED" if any("Aadhaar" in p or "Email" in p for p in pii_detected) else "COMPLIANT",
+                "data_fiduciary_safeguards": "ACTION_REQUIRED" if pii_detected else "ADEQUATE",
+                "rule_reference": "Digital Personal Data Protection Act 2023 §8 (Obligations of Data Fiduciary)",
+            },
+            "pii_phi_detected": pii_detected,
+            "diagnostic_justification": {
+                "valid": diagnostic_valid,
+                "substantiation_score": substantiation_score,
+                "clinical_rationale": "Clinical diagnostic justification validated against documented pathology." if diagnostic_valid else "Insufficient diagnostic evidence to justify planned procedure."
+            },
+            "audit_findings": findings,
+            "remediation_actions": remediations,
+        }
+
+    # ------------------------------------------------------------------------
+    # 3. Dispatcher
+    # ------------------------------------------------------------------------
+    async def execute_mesh_workflow(self, workflow_type: str, payload: str) -> Dict[str, Any]:
+        """
+        Dispatcher routing request payload to specific agent or coordinated mesh.
+        Supported workflow_type:
+        - 'emergency_triage' | 'emergency' | 'triage'
+        - 'compliance_audit' | 'compliance' | 'audit' | 'hipaa_dpdp'
+        - 'full_mesh' | 'all'
+        """
+        w_type = workflow_type.strip().lower()
+
+        if w_type in ("emergency_triage", "emergency", "triage"):
+            result = await self.run_emergency_triage_agent(payload)
+            return {
+                "workflow_type": "emergency_triage",
+                "status": "success",
+                "model": self.model,
+                "execution_timestamp": datetime.utcnow().isoformat(),
+                "result": result,
+            }
+        elif w_type in ("compliance_audit", "compliance", "audit", "hipaa_dpdp"):
+            result = await self.run_compliance_audit_agent(payload)
+            return {
+                "workflow_type": "compliance_audit",
+                "status": "success",
+                "model": self.model,
+                "execution_timestamp": datetime.utcnow().isoformat(),
+                "result": result,
+            }
+        elif w_type in ("full_mesh", "all", "orchestrated", "ecah_full_sweep"):
+            triage_res, audit_res = await asyncio.gather(
+                self.run_emergency_triage_agent(payload),
+                self.run_compliance_audit_agent(payload),
+            )
+            return {
+                "workflow_type": "full_mesh",
+                "status": "success",
+                "model": self.model,
+                "execution_timestamp": datetime.utcnow().isoformat(),
+                "result": {
+                    "emergency_triage": triage_res,
+                    "compliance_audit": audit_res,
+                    "mesh_coordination_status": "SYNCHRONIZED",
+                },
+            }
+        else:
+            # Flexible fallback: detect from content or execute full mesh
+            return {
+                "workflow_type": workflow_type,
+                "status": "unrecognized_workflow_type",
+                "model": self.model,
+                "execution_timestamp": datetime.utcnow().isoformat(),
+                "error": f"Invalid workflow_type '{workflow_type}'. Supported: 'emergency_triage', 'compliance_audit', 'full_mesh'.",
+            }
+
+
+# Singleton mesh instance for convenient dependency injection
+ecah_mesh = ECAHMultiAgentMesh()
