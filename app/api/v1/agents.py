@@ -1,9 +1,10 @@
 """
-Agents API Router — Production-grade with structured error handling and logging.
+Agents API Router — Draft-only operational agents with tenant scoping and audit logging.
 
-All 4 monopoly agent endpoints: Insurance Pre-Auth, Patient Retention,
+All 4 domain agents: Insurance Pre-Auth, Patient Retention,
 Inventory Auto-Pilot, and Chair-Side Safety Audit.
 """
+from datetime import datetime, timezone
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -16,6 +17,7 @@ from app.agents.insurance_agent import InsurancePreAuthAgent
 from app.agents.retention_agent import RetentionAgent
 from app.agents.inventory_agent import InventoryAgent
 from app.agents.audit_agent import ClinicalAuditAgent
+from app.services.audit_log import persist_audit_event
 
 logger = logging.getLogger("gfi.agents")
 
@@ -35,9 +37,9 @@ async def trigger_insurance_agent(
     db: Session = Depends(get_db),
     current_user: User = Depends(verify_active_dentist),
 ):
+    """Trigger the draft-only Insurance & Pre-Authorization Agent."""
     if clinic_id != current_user.clinic_id:
         raise HTTPException(status_code=403, detail="Clinic context mismatch")
-    """Trigger the Autonomous Insurance & Pre-Authorization Agent."""
     try:
         result = await insurance_agent.process_treatment_plan(db, clinic_id, treatment_plan_id)
         if not result:
@@ -47,13 +49,22 @@ async def trigger_insurance_agent(
                 "packet": {"error": "Treatment plan not found for this clinic."},
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
+        persist_audit_event(
+            db,
+            actor_id=current_user.id,
+            clinic_id=clinic_id,
+            action="agent.insurance.drafted",
+            entity_type="insurance_claim",
+            entity_id=result.id,
+            metadata={"treatment_plan_id": treatment_plan_id},
+        )
         return {
             "status": "Drafted",
             "agent": "InsurancePreAuth",
             "packet": {
                 "claim_id": result.id,
                 "claim_status": result.status,
-                "packet_data": result.packet_data
+                "packet_data": result.packet_data,
             },
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
@@ -72,18 +83,26 @@ async def trigger_retention_agent(
     db: Session = Depends(get_db),
     current_user: User = Depends(verify_active_dentist),
 ):
+    """Trigger the draft-only Patient Retention & Reactivation Agent."""
     if clinic_id != current_user.clinic_id:
         raise HTTPException(status_code=403, detail="Clinic context mismatch")
-    """Trigger the Predictive Patient Retention & Reactivation Agent."""
     try:
         results = await retention_agent.scan_and_trigger_recalls(db, clinic_id)
+        persist_audit_event(
+            db,
+            actor_id=current_user.id,
+            clinic_id=clinic_id,
+            action="agent.retention.scanned",
+            entity_type="recall_campaign",
+            metadata={"campaigns_created": len(results), "messages_sent": 0},
+        )
         return {
             "status": "Drafted",
             "agent": "PatientRetention",
             "packet": {
                 "campaigns_created": len(results),
                 "messages_sent": 0,
-                "details": [{"id": c.id, "reason": c.trigger_reason} for c in results]
+                "details": [{"id": c.id, "reason": c.trigger_reason} for c in results],
             },
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
@@ -102,9 +121,9 @@ async def trigger_inventory_agent(
     db: Session = Depends(get_db),
     current_user: User = Depends(verify_active_dentist),
 ):
+    """Trigger the draft-only Inventory & Supply Chain Auto-Pilot Agent."""
     if clinic_id != current_user.clinic_id:
         raise HTTPException(status_code=403, detail="Clinic context mismatch")
-    """Trigger the Inventory & Supply Chain Auto-Pilot Agent."""
     try:
         result = await inventory_agent.monitor_and_order(db, clinic_id)
         if not result:
@@ -114,6 +133,14 @@ async def trigger_inventory_agent(
                 "packet": {"message": "All inventory levels are above safety thresholds."},
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
+        persist_audit_event(
+            db,
+            actor_id=current_user.id,
+            clinic_id=clinic_id,
+            action="agent.inventory.po_drafted",
+            entity_type="purchase_order",
+            entity_id=result.id,
+        )
         return {
             "status": "Drafted",
             "agent": "InventoryAutoPilot",
@@ -122,7 +149,7 @@ async def trigger_inventory_agent(
                 "message": "Draft purchase order created; no supplier order was submitted.",
                 "supplier": result.supplier_name,
                 "total_cost": float(result.total_cost),
-                "items": result.items_json
+                "items": result.items_json,
             },
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
@@ -142,9 +169,9 @@ async def trigger_audit_agent(
     db: Session = Depends(get_db),
     current_user: User = Depends(verify_active_dentist),
 ):
+    """Trigger the Chair-Side Clinical Audit & Compliance Guardrail Agent."""
     if clinic_id != current_user.clinic_id:
         raise HTTPException(status_code=403, detail="Clinic context mismatch")
-    """Trigger the Chair-Side Clinical Audit & Compliance Guardrail Agent (synchronous)."""
     try:
         result = await audit_agent.run_safety_check(db, clinic_id, treatment_plan_id)
         if not result:
@@ -154,6 +181,15 @@ async def trigger_audit_agent(
                 "packet": {"error": "Treatment plan not found for this clinic."},
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
+        persist_audit_event(
+            db,
+            actor_id=current_user.id,
+            clinic_id=clinic_id,
+            action="agent.clinical_audit.completed",
+            entity_type="clinical_audit",
+            entity_id=result.id,
+            metadata={"treatment_plan_id": treatment_plan_id, "safety_status": result.safety_status},
+        )
         return {
             "status": "Review Required",
             "agent": "ClinicalAuditGuardrail",

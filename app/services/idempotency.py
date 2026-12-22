@@ -1,7 +1,7 @@
 import hashlib
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -29,7 +29,7 @@ def reserve_idempotency(
     key: str,
     digest: str,
 ) -> IdempotencyRecord:
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     record = (
         db.query(IdempotencyRecord)
         .filter(
@@ -95,7 +95,7 @@ def reserve_idempotency(
 
 def mark_idempotency_complete(record: IdempotencyRecord) -> None:
     record.state = "COMPLETED"
-    record.updated_at = datetime.utcnow()
+    record.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def mark_idempotency_failed(db: Session, record: IdempotencyRecord) -> None:
@@ -103,7 +103,7 @@ def mark_idempotency_failed(db: Session, record: IdempotencyRecord) -> None:
         db.rollback()
         db.add(record)
         record.state = "FAILED"
-        record.updated_at = datetime.utcnow()
+        record.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()

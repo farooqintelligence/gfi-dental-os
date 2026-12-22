@@ -1,20 +1,35 @@
+from datetime import datetime, timezone
+import hmac
 import logging
 import os
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.security import OAuth2PasswordRequestForm
+import jwt
+from jwt.exceptions import InvalidTokenError
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from pydantic import EmailStr
 
 from app.core.database import get_db
 from app.core.config import demo_mode_enabled
-from app.models.models import Clinic, User, VerificationStatus
-from app.schemas.schemas import AuthSessionResponse, UserCreate, UserResponse, Token
-from app.api.v1.deps import verify_active_clinic_user
+from app.models.models import Clinic, RefreshSession, RevokedToken, User, VerificationStatus
+from app.schemas.schemas import (
+    AuthSessionResponse,
+    LogoutRequest,
+    RefreshTokenRequest,
+    Token,
+    UserCreate,
+    UserResponse,
+)
+from app.api.v1.deps import oauth2_scheme, verify_active_clinic_user
 from app.core.security import (
+    ALGORITHM,
+    SECRET_KEY,
     create_access_token,
+    create_refresh_token,
     get_password_hash,
+    hash_token,
     store_license_certificate,
     validate_dental_license_format,
     verify_password,
@@ -24,6 +39,40 @@ from app.services.audit_log import record_audit_event
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+ALLOWED_LOGIN_ROLES = {
+    "SUPER_ADMIN",
+    "TENANT_ADMIN",
+    "DENTIST",
+    "CLINIC_ADMIN",
+    "STAFF",
+    "READ_ONLY_DEMO",
+}
+
+
+def _naive_utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _issue_session_tokens(db: Session, user: User, *, family_id: str | None = None) -> tuple[str, str]:
+    claims = {"sub": user.email, "role": user.role, "clinic_id": user.clinic_id}
+    access_token = create_access_token(data=claims)
+    refresh_token, refresh_jti, session_family, expires_at = create_refresh_token(
+        data=claims,
+        family_id=family_id,
+    )
+    db.add(
+        RefreshSession(
+            jti=refresh_jti,
+            family_id=session_family,
+            user_id=user.id,
+            clinic_id=user.clinic_id,
+            token_hash=hash_token(refresh_token),
+            expires_at=expires_at,
+        )
+    )
+    return access_token, refresh_token
+
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register_user(
@@ -55,8 +104,14 @@ async def register_user(
         normalized_license = user_data.dental_license_number.strip().upper()
         if not validate_dental_license_format(normalized_license, user_data.issuing_council):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Dental license number or issuing council format is invalid",
+            )
+
+        if license_certificate is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="License certificate file is required",
             )
 
         existing_user = db.query(User).filter(User.email == user_data.email).first()
@@ -71,7 +126,12 @@ async def register_user(
 
         certificate_content = await license_certificate.read(5 * 1024 * 1024 + 1)
         await license_certificate.close()
-        if not certificate_content or len(certificate_content) > 5 * 1024 * 1024:
+        if not certificate_content:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="License certificate file must not be empty",
+            )
+        if len(certificate_content) > 5 * 1024 * 1024:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail="License certificate must be no larger than 5 MB",
@@ -80,7 +140,7 @@ async def register_user(
             certificate_path = store_license_certificate(certificate_content)
         except ValueError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="License certificate must be a valid PDF, PNG, or JPEG file",
             ) from exc
 
@@ -182,6 +242,7 @@ async def register_user(
             detail="Unable to register clinic account",
         )
 
+
 @router.post("/login", response_model=Token)
 def login_for_access_token(
     request: Request,
@@ -220,31 +281,151 @@ def login_for_access_token(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=detail,
         )
-    allowed_login_roles = {
-        "SUPER_ADMIN",
-        "TENANT_ADMIN",
-        "DENTIST",
-        "CLINIC_ADMIN",
-        "STAFF",
-        "READ_ONLY_DEMO",
-    }
     if user.role == "READ_ONLY_DEMO" and not demo_mode_enabled():
         record_security_event(db, request, "LOGIN_BLOCKED_DEMO_DISABLED", user)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Demo access is disabled.",
         )
-    if user.role not in allowed_login_roles or clinic.subscription_status != "active":
+    if user.role not in ALLOWED_LOGIN_ROLES or clinic.subscription_status != "active":
         record_security_event(db, request, "LOGIN_BLOCKED_UNAUTHORIZED_ROLE", user)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Clinical access is restricted to verified dentists and clinic administrators.",
         )
-    
-    access_token = create_access_token(
-        data={"sub": user.email, "role": user.role, "clinic_id": user.clinic_id}
+
+    access_token, refresh_token = _issue_session_tokens(db, user)
+    db.commit()
+    record_security_event(db, request, "LOGIN_SUCCESS", user)
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "refresh_token": refresh_token,
+    }
+
+
+@router.post("/refresh", response_model=Token)
+def refresh_access_token(
+    payload: RefreshTokenRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    unauthorized = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or expired refresh token",
+        headers={"WWW-Authenticate": "Bearer"},
     )
-    return {"access_token": access_token, "token_type": "bearer"}
+    try:
+        claims = jwt.decode(payload.refresh_token, SECRET_KEY, algorithms=[ALGORITHM])
+    except InvalidTokenError as exc:
+        raise unauthorized from exc
+
+    if claims.get("token_type") != "refresh" or not claims.get("jti"):
+        raise unauthorized
+
+    presented_hash = hash_token(payload.refresh_token)
+    session = (
+        db.query(RefreshSession)
+        .filter(RefreshSession.jti == claims["jti"])
+        .with_for_update()
+        .first()
+    )
+    if session is None or not hmac.compare_digest(session.token_hash, presented_hash):
+        raise unauthorized
+
+    now = _naive_utc_now()
+    if session.revoked_at is not None:
+        # Refresh-token replay detected: revoke the entire session family.
+        db.query(RefreshSession).filter(
+            RefreshSession.family_id == session.family_id,
+            RefreshSession.revoked_at.is_(None),
+        ).update({RefreshSession.revoked_at: now}, synchronize_session=False)
+        db.commit()
+        user = db.query(User).filter(User.id == session.user_id).first()
+        record_security_event(db, request, "REFRESH_TOKEN_REPLAY_DETECTED", user)
+        raise unauthorized
+
+    if session.expires_at <= now:
+        session.revoked_at = now
+        db.commit()
+        raise unauthorized
+
+    user = db.query(User).filter(User.id == session.user_id, User.clinic_id == session.clinic_id).first()
+    clinic = db.query(Clinic).filter(Clinic.id == session.clinic_id).first()
+    if (
+        user is None
+        or clinic is None
+        or user.verification_status != VerificationStatus.VERIFIED
+        or clinic.verification_status != VerificationStatus.VERIFIED
+        or clinic.subscription_status != "active"
+        or user.role not in ALLOWED_LOGIN_ROLES
+        or (user.role == "READ_ONLY_DEMO" and not demo_mode_enabled())
+    ):
+        session.revoked_at = now
+        db.commit()
+        raise unauthorized
+
+    access_token, new_refresh_token = _issue_session_tokens(
+        db,
+        user,
+        family_id=session.family_id,
+    )
+    new_claims = jwt.decode(new_refresh_token, SECRET_KEY, algorithms=[ALGORITHM])
+    session.revoked_at = now
+    session.replaced_by_jti = new_claims["jti"]
+    db.commit()
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "refresh_token": new_refresh_token,
+    }
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout_session(
+    request: Request,
+    payload: LogoutRequest | None = None,
+    token: str = Depends(oauth2_scheme),
+    current_user: User = Depends(verify_active_clinic_user),
+    db: Session = Depends(get_db),
+):
+    now = _naive_utc_now()
+    if token:
+        try:
+            claims = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+            jti = claims.get("jti")
+            exp = claims.get("exp")
+            if jti and exp:
+                expires_at = datetime.fromtimestamp(exp, tz=timezone.utc).replace(tzinfo=None)
+                if db.query(RevokedToken.jti).filter(RevokedToken.jti == jti).first() is None:
+                    db.add(
+                        RevokedToken(
+                            jti=jti,
+                            user_id=current_user.id,
+                            clinic_id=current_user.clinic_id,
+                            expires_at=expires_at,
+                            revoked_at=now,
+                        )
+                    )
+        except InvalidTokenError:
+            pass
+
+    if payload and payload.refresh_token:
+        try:
+            refresh_claims = jwt.decode(payload.refresh_token, SECRET_KEY, algorithms=[ALGORITHM])
+            family_id = refresh_claims.get("family_id")
+            if family_id and refresh_claims.get("clinic_id") == current_user.clinic_id:
+                db.query(RefreshSession).filter(
+                    RefreshSession.family_id == family_id,
+                    RefreshSession.user_id == current_user.id,
+                    RefreshSession.revoked_at.is_(None),
+                ).update({RefreshSession.revoked_at: now}, synchronize_session=False)
+        except InvalidTokenError:
+            pass
+
+    db.commit()
+    record_security_event(db, request, "LOGOUT", current_user)
+    return None
 
 
 @router.get("/session", response_model=AuthSessionResponse)

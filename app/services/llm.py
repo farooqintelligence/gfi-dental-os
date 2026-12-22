@@ -1,6 +1,7 @@
 import os
 import json
 import logging
+import inspect
 import ipaddress
 from openai import AsyncOpenAI
 from typing import Dict, Any
@@ -77,6 +78,7 @@ async def generate_json_response(system_prompt: str, user_prompt: str, max_token
     llm_client = AsyncOpenAI(
         base_url=validate_openai_api_base(OPENAI_API_BASE),
         api_key=OPENAI_API_KEY,
+        timeout=30.0,
     )
     try:
         response = await llm_client.chat.completions.create(
@@ -101,3 +103,9 @@ async def generate_json_response(system_prompt: str, user_prompt: str, max_token
     except Exception as exc:
         logger.error("LLM gateway request failed (%s)", type(exc).__name__)
         raise
+    finally:
+        close_fn = getattr(llm_client, "close", None)
+        if callable(close_fn):
+            maybe_coro = close_fn()
+            if inspect.isawaitable(maybe_coro):
+                await maybe_coro

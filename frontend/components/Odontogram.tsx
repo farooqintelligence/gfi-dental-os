@@ -19,7 +19,8 @@ const toothColors: Record<ToothState, string> = {
   Missing: "bg-neutral-800 border-neutral-600 text-neutral-600",
 };
 
-const STORAGE_KEY = "gfi_odontogram_state";
+const defaultTeethMap = (toothIds: number[]): Record<number, ToothState> =>
+  Object.fromEntries(toothIds.map((t) => [t, "Healthy" as ToothState]));
 
 export default function Odontogram({ clinicId, patientId }: OdontogramProps) {
   const upperRight = [18, 17, 16, 15, 14, 13, 12, 11];
@@ -27,17 +28,17 @@ export default function Odontogram({ clinicId, patientId }: OdontogramProps) {
   const lowerRight = [48, 47, 46, 45, 44, 43, 42, 41];
   const lowerLeft = [31, 32, 33, 34, 35, 36, 37, 38];
   const allTeeth = [...upperRight, ...upperLeft, ...lowerRight, ...lowerLeft];
+  const storageKey = `gfi_odontogram_state:${clinicId}:${patientId}`;
 
-  const loadCached = (): Record<number, ToothState> => {
-    if (typeof window === "undefined") return {};
+  const [teeth, setTeeth] = useState<Record<number, ToothState>>(() => {
+    const defaults = defaultTeethMap(allTeeth);
+    if (typeof window === "undefined") return defaults;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
+      const raw = localStorage.getItem(storageKey);
+      if (raw) return { ...defaults, ...(JSON.parse(raw) as Record<number, ToothState>) };
     } catch {}
-    return Object.fromEntries(allTeeth.map((t) => [t, "Healthy" as ToothState]));
-  };
-
-  const [teeth, setTeeth] = useState<Record<number, ToothState>>(loadCached);
+    return defaults;
+  });
   const [selectedState, setSelectedState] = useState<ToothState>("Caries");
   const [syncStatus, setSyncStatus] = useState<Record<number, "syncing" | "synced" | "error">>({});
   const [history, setHistory] = useState<{ toothId: number; prev: ToothState }[]>([]);
@@ -46,8 +47,10 @@ export default function Odontogram({ clinicId, patientId }: OdontogramProps) {
   const [activeAudit, setActiveAudit] = useState<{ status: string; notes: string; isFlagged: boolean } | null>(null);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(teeth));
-  }, [teeth]);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(teeth));
+    } catch {}
+  }, [teeth, storageKey]);
 
   const handleToothClick = async (toothId: number) => {
     const prevState = teeth[toothId];
@@ -89,6 +92,8 @@ export default function Odontogram({ clinicId, patientId }: OdontogramProps) {
       }
     } catch (error) {
       console.error("Failed to sync or audit tooth state", error);
+      setTeeth((prev) => ({ ...prev, [toothId]: prevState }));
+      setHistory((prev) => prev.slice(0, -1));
       setSyncStatus((prev) => ({ ...prev, [toothId]: "error" }));
     }
   };

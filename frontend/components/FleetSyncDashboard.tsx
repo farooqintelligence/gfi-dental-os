@@ -148,8 +148,13 @@ export default function FleetSyncDashboard() {
   }
 
   async function handleDiscardConflict(transactionId: string) {
-    await discardFleetQueueItem(transactionId);
-    setQueue(await getFleetQueueSummary());
+    setError('');
+    try {
+      await discardFleetQueueItem(transactionId);
+      setQueue(await getFleetQueueSummary());
+    } catch (discardError) {
+      setError(discardError instanceof Error ? discardError.message : 'Unable to discard queued item.');
+    }
   }
 
   const queuedCount = queue.filter((item) => item.state === 'queued').length;

@@ -159,6 +159,7 @@ class WorkforceWorker:
         ) = claimed_task
         try:
             handler_spec = handler_registry.get_spec(handler_key)
+            handler_timeout = float(os.getenv("GFI_WORKFORCE_HANDLER_TIMEOUT_SECONDS", "30"))
             if handler_spec.accepts_context:
                 context = TaskExecutionContext(
                     task_id=task_id,
@@ -175,15 +176,21 @@ class WorkforceWorker:
                         )
                     ),
                 )
-                result = await asyncio.to_thread(
-                    handler_spec.handler,
-                    input_data,
-                    context,
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        handler_spec.handler,
+                        input_data,
+                        context,
+                    ),
+                    timeout=handler_timeout,
                 )
             else:
-                result = await asyncio.to_thread(
-                    handler_spec.handler,
-                    input_data,
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        handler_spec.handler,
+                        input_data,
+                    ),
+                    timeout=handler_timeout,
                 )
             safe_result = _safe_result(result)
         except Exception:
@@ -315,7 +322,11 @@ class WorkforceWorker:
                 )
                 approval = (
                     database.query(WorkforceApproval)
-                    .filter_by(task_id=candidate.id, status="approved")
+                    .filter_by(
+                        task_id=candidate.id,
+                        permission=required_permission,
+                        status="approved",
+                    )
                     .first()
                 )
                 if (

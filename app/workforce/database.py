@@ -84,6 +84,8 @@ def create_workforce_engine(database_url: Optional[str] = None):
     engine_options = {}
     if parsed_url.get_backend_name() == "sqlite":
         engine_options["connect_args"] = {"check_same_thread": False}
+    else:
+        engine_options["pool_pre_ping"] = True
     return create_engine(selected_url, **engine_options)
 
 

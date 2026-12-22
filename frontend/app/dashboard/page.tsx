@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import ProfessionalOdontogram from './components/ProfessionalOdontogram';
-import { Activity, Brain, Calendar, ShieldCheck, Users, Sparkles, Send, Layers, Grid, PhoneCall, ReceiptText, Truck, LogOut } from 'lucide-react';
-import { getTelephonyCallLogs, logoutUser, type TelephonyCallLog } from '../../lib/api';
+import { Activity, Brain, Calendar, ShieldCheck, Users, Sparkles, Send, Layers, Grid, PhoneCall, ReceiptText, Truck, LogOut, Menu, X } from 'lucide-react';
+import { getCurrentSession, getTelephonyCallLogs, logoutUser, type AuthenticatedSession, type TelephonyCallLog } from '../../lib/api';
 import ECAHWorkflowPanel from '../../components/ECAHWorkflowPanel';
 import ClaimsClearinghousePanel from '../../components/ClaimsClearinghousePanel';
 import FleetSyncDashboard from '../../components/FleetSyncDashboard';
@@ -20,16 +21,24 @@ export default function GFIDentalDashboard() {
   const [callLogsUpdatedAt, setCallLogsUpdatedAt] = useState<Date | null>(null);
   const [logoutError, setLogoutError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
-  
-  // Professional Odontogram State
-  const [selectedTooth, setSelectedTooth] = useState<number>(14);
-  const [toothChart, setToothChart] = useState<Record<number, { status: string; surfaces: string[]; color: string }>>({
-    14: { status: 'Caries (Class II)', surfaces: ['Mesial', 'Occlusal'], color: 'border-red-500 bg-red-500/10 text-red-400' },
-    30: { status: 'Root Canal Treated', surfaces: ['Full Crown'], color: 'border-blue-500 bg-blue-500/10 text-blue-400' },
-    3: { status: 'Porcelain Crown', surfaces: ['All Surfaces'], color: 'border-amber-500 bg-amber-500/10 text-amber-400' },
-  });
-  const [activeStatus, setActiveStatus] = useState('Caries (Class II)');
-  const [activeColor, setActiveColor] = useState('border-red-500 bg-red-500/10 text-red-400');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [session, setSession] = useState<AuthenticatedSession | null>(null);
+  const [selectedPatientId, setSelectedPatientId] = useState<string>('');
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('');
+
+  useEffect(() => {
+    let active = true;
+    void getCurrentSession()
+      .then((current) => {
+        if (active) setSession(current);
+      })
+      .catch(() => {
+        if (active) setSession(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [chatHistory, setChatHistory] = useState([
     {
@@ -76,13 +85,6 @@ export default function GFIDentalDashboard() {
     ]);
   };
 
-  const handleSaveTooth = () => {
-    setToothChart((prev) => ({
-      ...prev,
-      [selectedTooth]: { status: activeStatus, surfaces: ['Occlusal', 'Buccal'], color: activeColor }
-    }));
-  };
-
   const handleLogout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
@@ -97,45 +99,68 @@ export default function GFIDentalDashboard() {
     }
   };
 
+  const navItems = [
+    { name: 'AI Copilot & Charting', icon: Brain, id: 'copilot' },
+    { name: 'Professional Odontogram', icon: Grid, id: 'charting' },
+    { name: 'Patient Diagnostics', icon: Activity, id: 'diagnostics' },
+    { name: 'Smart Scheduling', icon: Calendar, id: 'schedule' },
+    { name: 'Call Activity', icon: PhoneCall, id: 'calls' },
+    { name: 'ECAH Neural Mesh', icon: Sparkles, id: 'ecah' },
+    { name: 'Claims Clearinghouse', icon: ReceiptText, id: 'claims' },
+    { name: 'Fleet & Offline Sync', icon: Truck, id: 'fleet' },
+    { name: 'Live Agent Command Center', icon: ShieldCheck, id: 'agents' },
+    { name: '32-Tooth State Odontogram', icon: Grid, id: 'interactive-odontogram' },
+    { name: 'Practice Analytics', icon: Users, id: 'analytics' },
+    { name: 'Architecture Matrix', icon: Layers, id: 'matrix' },
+  ];
+
+  const parsedPatientId = Number.parseInt(selectedPatientId, 10);
+  const parsedPlanId = Number.parseInt(selectedPlanId, 10);
+  const hasValidPatientId = Number.isInteger(parsedPatientId) && parsedPatientId > 0;
+  const hasValidPlanId = Number.isInteger(parsedPlanId) && parsedPlanId > 0;
+
   return (
     <div className="min-h-screen bg-black text-white flex font-sans selection:bg-white selection:text-black">
       
       {/* Sidebar Navigation */}
-      <aside className="w-64 border-r border-neutral-800 bg-[#0A0A0A] p-6 flex flex-col justify-between hidden md:flex select-none">
+      <aside className={`${mobileNavOpen ? 'fixed inset-y-0 left-0 z-40 flex' : 'hidden md:flex'} w-64 border-r border-neutral-800 bg-[#0A0A0A] p-6 flex-col justify-between select-none`}>
         <div>
-          <div className="flex items-center gap-3 mb-10 px-2">
-            <img 
-              src="/logo.png" 
-              alt="GFI Dental OS Logo" 
-              className="h-10 w-10 rounded-xl object-cover border border-neutral-800 shadow-sm" 
-            />
-            <div>
-              <h1 className="font-semibold text-sm tracking-widest text-white">GFI DENTAL</h1>
-              <span className="text-[10px] text-neutral-400 font-mono tracking-wider uppercase">Neural OS</span>
+          <div className="flex items-center justify-between gap-3 mb-10 px-2">
+            <div className="flex items-center gap-3">
+              <Image
+                src="/LOGO.png"
+                alt="GFI Dental OS Logo"
+                width={40}
+                height={40}
+                className="h-10 w-10 rounded-xl object-cover border border-neutral-800 shadow-sm"
+              />
+              <div>
+                <h1 className="font-semibold text-sm tracking-widest text-white">GFI DENTAL</h1>
+                <span className="text-[10px] text-neutral-400 font-mono tracking-wider uppercase">Neural OS</span>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              aria-label="Close navigation menu"
+              className="md:hidden text-neutral-400 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
           <nav className="space-y-1.5">
-            {[
-              { name: 'AI Copilot & Charting', icon: Brain, id: 'copilot' },
-              { name: 'Professional Odontogram', icon: Grid, id: 'charting' },
-              { name: 'Patient Diagnostics', icon: Activity, id: 'diagnostics' },
-              { name: 'Smart Scheduling', icon: Calendar, id: 'schedule' },
-              { name: 'Call Activity', icon: PhoneCall, id: 'calls' },
-              { name: 'ECAH Neural Mesh', icon: Sparkles, id: 'ecah' },
-              { name: 'Claims Clearinghouse', icon: ReceiptText, id: 'claims' },
-              { name: 'Fleet & Offline Sync', icon: Truck, id: 'fleet' },
-              { name: 'Live Agent Command Center', icon: ShieldCheck, id: 'agents' },
-              { name: '32-Tooth State Odontogram', icon: Grid, id: 'interactive-odontogram' },
-              { name: 'Practice Analytics', icon: Users, id: 'analytics' },
-              { name: 'Architecture Matrix', icon: Layers, id: 'matrix' },
-            ].map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveTab(item.id)}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setMobileNavOpen(false);
+                  }}
                   className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all ${
                     isActive
                       ? 'bg-neutral-800 text-white border border-neutral-700 shadow-sm'
@@ -152,20 +177,30 @@ export default function GFIDentalDashboard() {
 
         <div className="p-3.5 rounded-lg bg-neutral-900 border border-neutral-800">
           <div className="flex items-center gap-2 text-[11px] text-neutral-300 mb-1 font-mono">
-            <ShieldCheck className="h-3.5 w-3.5 text-white" /> HIPAA SECURE
+            <ShieldCheck className="h-3.5 w-3.5 text-white" /> TENANT ISOLATED
           </div>
-          <p className="text-[10px] text-neutral-500 font-mono">Node Cluster: US-East</p>
+          <p className="text-[10px] text-neutral-500 font-mono">
+            {session ? `Clinic #${session.clinic_id} · ${session.role}` : 'Prototype — sign in for live data'}
+          </p>
         </div>
       </aside>
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col h-screen overflow-y-auto bg-black">
         
-        <header className="h-16 border-b border-neutral-800 bg-black/80 backdrop-blur px-8 flex items-center justify-between sticky top-0 z-20">
-          <div className="flex items-center gap-4">
+        <header className="h-16 border-b border-neutral-800 bg-black/80 backdrop-blur px-4 md:px-8 flex items-center justify-between sticky top-0 z-20">
+          <div className="flex items-center gap-3 md:gap-4">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              className="md:hidden text-neutral-300 hover:text-white"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
             <h2 className="text-sm font-medium text-white tracking-wide">Clinical Command Center</h2>
             <span className="px-2.5 py-0.5 rounded-full bg-neutral-900 border border-neutral-800 text-neutral-300 text-[10px] font-mono">
-              v2.5 Live
+              Prototype v1.0
             </span>
           </div>
 
@@ -244,143 +279,6 @@ export default function GFIDentalDashboard() {
 
           {activeTab === 'charting' && <ProfessionalOdontogram />}
 
-          {activeTab === 'charting-legacy' && (
-            <div className="rounded-2xl bg-neutral-900 border border-neutral-800 p-8 space-y-6">
-              <div className="flex items-center justify-between flex-wrap gap-4">
-                <div>
-                  <h3 className="text-xl font-semibold text-white">Universal Adult Odontogram (ISO/ANSI Charting)</h3>
-                  <p className="text-neutral-400 text-xs mt-1">Medical-grade clinical charting with surface-level anomaly tracking.</p>
-                </div>
-                
-                <p className="max-w-md text-right text-xs text-amber-200">
-                  Demo chart only. Radiograph upload and automated findings are unavailable.
-                </p>
-              </div>
-
-              {/* Legend */}
-              <div className="flex items-center gap-6 p-3 rounded-xl bg-black border border-neutral-800 text-[11px] font-mono flex-wrap">
-                <span className="text-neutral-400">Clinical Legend:</span>
-                <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500"></span> Sound / Healthy</div>
-                <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-red-500"></span> Caries / Decay</div>
-                <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-blue-500"></span> Endodontic (Root Canal)</div>
-                <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-amber-500"></span> Prosthetic Crown</div>
-                <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-purple-500"></span> Impacted / Surgical</div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {/* Odontogram View */}
-                <div className="md:col-span-2 bg-black border border-neutral-800 p-6 rounded-xl space-y-6">
-                  <div>
-                    <div className="flex items-center justify-between text-xs font-mono text-neutral-400 mb-2">
-                      <span>MAXILLARY ARCH (Upper Right #1–#8)</span>
-                      <span>(Upper Left #9–#16)</span>
-                    </div>
-                    <div className="grid grid-cols-16 gap-1">
-                      {Array.from({ length: 16 }, (_, i) => i + 1).map((num) => {
-                        const item = toothChart[num] || { status: 'Sound', surfaces: ['Universal'], color: 'border-neutral-800 bg-neutral-950 text-neutral-400' };
-                        const isSelected = selectedTooth === num;
-                        return (
-                          <button
-                            key={num}
-                            onClick={() => setSelectedTooth(num)}
-                            className={`p-2 rounded text-[10px] font-mono flex flex-col items-center justify-center border transition-all h-16 ${
-                              isSelected ? 'ring-2 ring-white z-10 ' + item.color : item.color
-                            }`}
-                            title={`Tooth #${num}: ${item.status}`}
-                          >
-                            <span className="font-bold">#{num}</span>
-                            <span className="text-[7px] truncate max-w-full opacity-70 mt-1">
-                              {item.status.split(' ')[0]}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="pt-4 border-t border-neutral-800">
-                    <div className="flex items-center justify-between text-xs font-mono text-neutral-400 mb-2">
-                      <span>MANDIBULAR ARCH (Lower Right #32–#25)</span>
-                      <span>(Lower Left #24–#17)</span>
-                    </div>
-                    <div className="grid grid-cols-16 gap-1">
-                      {Array.from({ length: 16 }, (_, i) => 32 - i).map((num) => {
-                        const item = toothChart[num] || { status: 'Sound', surfaces: ['Universal'], color: 'border-neutral-800 bg-neutral-950 text-neutral-400' };
-                        const isSelected = selectedTooth === num;
-                        return (
-                          <button
-                            key={num}
-                            onClick={() => setSelectedTooth(num)}
-                            className={`p-2 rounded text-[10px] font-mono flex flex-col items-center justify-center border transition-all h-16 ${
-                              isSelected ? 'ring-2 ring-white z-10 ' + item.color : item.color
-                            }`}
-                            title={`Tooth #${num}: ${item.status}`}
-                          >
-                            <span className="font-bold">#{num}</span>
-                            <span className="text-[7px] truncate max-w-full opacity-70 mt-1">
-                              {item.status.split(' ')[0]}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Professional Tooth Inspector */}
-                <div className="bg-black border border-neutral-800 p-6 rounded-xl flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <h4 className="text-sm font-semibold text-white">Tooth #{selectedTooth} Inspector</h4>
-                      <span className="px-2 py-0.5 rounded bg-neutral-900 border border-neutral-800 text-[10px] font-mono text-neutral-300">
-                        Universal ID
-                      </span>
-                    </div>
-
-                    <div className="space-y-4">
-                      <div>
-                        <label className="text-[11px] font-mono text-neutral-400 block mb-1">Current Diagnosis</label>
-                        <p className="text-xs font-medium text-white p-2.5 rounded-lg bg-neutral-900 border border-neutral-800">
-                          {toothChart[selectedTooth]?.status || 'Sound / Healthy'}
-                        </p>
-                      </div>
-
-                      <div>
-                        <label className="text-[11px] font-mono text-neutral-400 block mb-2">Update Clinical Condition</label>
-                        <select
-                          value={activeStatus}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setActiveStatus(val);
-                            if (val.includes('Caries')) setActiveColor('border-red-500 bg-red-500/10 text-red-400');
-                            else if (val.includes('Root')) setActiveColor('border-blue-500 bg-blue-500/10 text-blue-400');
-                            else if (val.includes('Crown')) setActiveColor('border-amber-500 bg-amber-500/10 text-amber-400');
-                            else if (val.includes('Impacted')) setActiveColor('border-purple-500 bg-purple-500/10 text-purple-400');
-                            else setActiveColor('border-neutral-800 bg-neutral-950 text-neutral-400');
-                          }}
-                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-neutral-600"
-                        >
-                          <option value="Sound / Healthy">Sound / Healthy</option>
-                          <option value="Caries (Class II)">Caries (Class II)</option>
-                          <option value="Root Canal Treated">Root Canal Treated</option>
-                          <option value="Porcelain Crown">Porcelain Crown</option>
-                          <option value="Impacted Third Molar">Impacted / Surgical</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={handleSaveTooth}
-                    className="w-full mt-6 py-2.5 rounded-xl bg-white text-black font-medium text-xs hover:bg-neutral-200 transition-all"
-                  >
-                    Update Local Demo Chart
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
           {activeTab === 'diagnostics' && (
             <div className="rounded-2xl bg-neutral-900 border border-neutral-800 p-8 space-y-6">
               <h3 className="text-xl font-semibold text-white">Multimodal X-Ray & Radiograph Diagnostics</h3>
@@ -398,14 +296,19 @@ export default function GFIDentalDashboard() {
 
           {activeTab === 'schedule' && (
             <div className="rounded-2xl bg-neutral-900 border border-neutral-800 p-8 space-y-6">
-              <h3 className="text-xl font-semibold text-white">Smart AI Scheduling & Triage</h3>
-              <p className="text-neutral-400 text-xs">Automated appointment prioritization based on urgency score.</p>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h3 className="text-xl font-semibold text-white">Smart AI Scheduling & Triage</h3>
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[10px] font-mono">
+                  Synthetic demo preview
+                </span>
+              </div>
+              <p className="text-neutral-400 text-xs">Static layout preview only. Connect live appointments via /api/v1/appointments.</p>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {['Emergency Slot (09:00 AM)', 'Root Canal Priority (11:30 AM)', 'Routine Cleaning (03:00 PM)'].map((slot, i) => (
                   <div key={i} className="p-5 rounded-xl bg-black border border-neutral-800">
-                    <span className="text-[10px] font-mono text-neutral-400">Confirmed</span>
+                    <span className="text-[10px] font-mono text-neutral-400">Sample slot</span>
                     <h4 className="font-medium text-white text-sm mt-1">{slot}</h4>
-                    <span className="mt-3 inline-block px-2 py-0.5 rounded bg-neutral-900 border border-neutral-800 text-neutral-300 text-[10px] font-mono">Triaged</span>
+                    <span className="mt-3 inline-block px-2 py-0.5 rounded bg-neutral-900 border border-neutral-800 text-neutral-300 text-[10px] font-mono">Demo only</span>
                   </div>
                 ))}
               </div>
@@ -414,19 +317,24 @@ export default function GFIDentalDashboard() {
 
           {activeTab === 'analytics' && (
             <div className="rounded-2xl bg-neutral-900 border border-neutral-800 p-8 space-y-6">
-              <h3 className="text-xl font-semibold text-white">Enterprise Practice Analytics</h3>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h3 className="text-xl font-semibold text-white">Enterprise Practice Analytics</h3>
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[10px] font-mono">
+                  Synthetic demo metrics
+                </span>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 <div className="p-6 rounded-xl bg-black border border-neutral-800">
-                  <p className="text-neutral-400 text-[11px] font-mono">Scans Analyzed</p>
+                  <p className="text-neutral-400 text-[11px] font-mono">Scans Analyzed (Demo)</p>
                   <h4 className="text-2xl font-semibold text-white mt-2">1,428</h4>
                 </div>
                 <div className="p-6 rounded-xl bg-black border border-neutral-800">
-                  <p className="text-neutral-400 text-[11px] font-mono">Diagnostic Accuracy</p>
+                  <p className="text-neutral-400 text-[11px] font-mono">Example Accuracy (Synthetic)</p>
                   <h4 className="text-2xl font-semibold text-white mt-2">99.4%</h4>
                 </div>
                 <div className="p-6 rounded-xl bg-black border border-neutral-800">
-                  <p className="text-neutral-400 text-[11px] font-mono">Active Node</p>
-                  <h4 className="text-2xl font-semibold text-white mt-2">US-East</h4>
+                  <p className="text-neutral-400 text-[11px] font-mono">Clinic Scope</p>
+                  <h4 className="text-2xl font-semibold text-white mt-2">{session ? `Clinic #${session.clinic_id}` : 'Unauthenticated'}</h4>
                 </div>
               </div>
             </div>
@@ -437,20 +345,70 @@ export default function GFIDentalDashboard() {
           {activeTab === 'fleet' && <FleetSyncDashboard />}
           {activeTab === 'agents' && (
             <div className="space-y-6">
-              <div className="mb-6">
-                <h2 className="text-2xl font-bold text-white">Autonomous Execution Engine</h2>
-                <p className="text-sm text-neutral-400">Monitor and trigger vertical SaaS agents to manage revenue, cost, risk, and LTV.</p>
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h2 className="text-2xl font-bold text-white">Autonomous Execution Engine</h2>
+                  <p className="text-sm text-neutral-400">Draft-only operational agents scoped to your authenticated clinic session.</p>
+                </div>
+                <label className="text-xs text-neutral-400">
+                  Treatment Plan ID
+                  <input
+                    type="number"
+                    min={1}
+                    value={selectedPlanId}
+                    onChange={(e) => setSelectedPlanId(e.target.value)}
+                    placeholder="Enter ID"
+                    className="ml-2 w-28 rounded-lg border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
               </div>
-              <AgentControlPanel clinicId={1} defaultTreatmentPlanId={1} />
+              {session ? (
+                hasValidPlanId ? (
+                  <AgentControlPanel clinicId={session.clinic_id} defaultTreatmentPlanId={parsedPlanId} />
+                ) : (
+                  <div className="rounded-xl border border-neutral-800 bg-neutral-950 p-6 text-xs text-neutral-400">
+                    Enter a valid clinic-scoped Treatment Plan ID above to run draft agents for Clinic #{session.clinic_id}.
+                  </div>
+                )
+              ) : (
+                <div className="rounded-xl border border-neutral-800 bg-neutral-950 p-6 text-xs text-amber-200">
+                  Sign in with a verified clinic session to access the agent command center.
+                </div>
+              )}
             </div>
           )}
           {activeTab === 'interactive-odontogram' && (
             <div className="space-y-6">
-              <div className="mb-6">
-                <h2 className="text-2xl font-bold text-white">Live Odontogram State</h2>
-                <p className="text-sm text-neutral-400">Click to update tooth states. Synchronizes with FastAPI backend instantly.</p>
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h2 className="text-2xl font-bold text-white">Live Odontogram State</h2>
+                  <p className="text-sm text-neutral-400">Click to record treatment plans scoped to your clinic and selected patient.</p>
+                </div>
+                <label className="text-xs text-neutral-400">
+                  Patient ID
+                  <input
+                    type="number"
+                    min={1}
+                    value={selectedPatientId}
+                    onChange={(e) => setSelectedPatientId(e.target.value)}
+                    placeholder="Enter ID"
+                    className="ml-2 w-28 rounded-lg border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
               </div>
-              <Odontogram clinicId={1} patientId={1} />
+              {session ? (
+                hasValidPatientId ? (
+                  <Odontogram key={`${session.clinic_id}:${parsedPatientId}`} clinicId={session.clinic_id} patientId={parsedPatientId} />
+                ) : (
+                  <div className="rounded-xl border border-neutral-800 bg-neutral-950 p-6 text-xs text-neutral-400">
+                    Enter a valid clinic-scoped Patient ID above to load the odontogram for Clinic #{session.clinic_id}.
+                  </div>
+                )
+              ) : (
+                <div className="rounded-xl border border-neutral-800 bg-neutral-950 p-6 text-xs text-amber-200">
+                  Sign in with a verified clinic session to edit the live odontogram.
+                </div>
+              )}
             </div>
           )}
 

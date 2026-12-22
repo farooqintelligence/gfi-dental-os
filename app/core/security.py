@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+import hashlib
 import os
 import re
 import secrets
@@ -19,7 +20,8 @@ if len(SECRET_KEY) < 32:
     raise RuntimeError("JWT_SECRET_KEY must contain at least 32 characters")
 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24)))
+REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
 LICENSE_NUMBER_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9/-]{3,31}$")
 
 pwd_context = CryptContext(
@@ -62,21 +64,64 @@ def store_license_certificate(content: bytes) -> str:
     destination = directory / f"{uuid4().hex}{extension}"
     with destination.open("xb") as certificate_file:
         certificate_file.write(content)
+    try:
+        destination.chmod(0o600)
+    except OSError:
+        pass
     return str(destination)
+
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
 
+
 def get_password_hash(password: str) -> str:
     return pwd_context.hash(password)
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
+
+def hash_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+    now = datetime.now(timezone.utc)
     to_encode = data.copy()
-    expire = datetime.utcnow() + (
+    expire = now + (
         expires_delta
         if expires_delta is not None
         else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
+    to_encode.setdefault("jti", uuid4().hex)
+    to_encode.setdefault("iat", int(now.timestamp()))
+    to_encode.setdefault("token_type", "access")
     to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-    return encoded_jwt
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def create_refresh_token(
+    data: dict,
+    *,
+    family_id: Optional[str] = None,
+    expires_delta: Optional[timedelta] = None,
+) -> tuple[str, str, str, datetime]:
+    """Create a signed refresh JWT and return (token, jti, family_id, expires_at_naive_utc)."""
+    now = datetime.now(timezone.utc)
+    jti = uuid4().hex
+    session_family = family_id or uuid4().hex
+    expire = now + (
+        expires_delta
+        if expires_delta is not None
+        else timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    )
+    payload = {
+        "sub": data["sub"],
+        "clinic_id": data["clinic_id"],
+        "role": data.get("role"),
+        "jti": jti,
+        "family_id": session_family,
+        "token_type": "refresh",
+        "iat": int(now.timestamp()),
+        "exp": expire,
+    }
+    token = jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    return token, jti, session_family, expire.replace(tzinfo=None)

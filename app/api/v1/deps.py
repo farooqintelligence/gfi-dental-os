@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import demo_mode_enabled
 from app.core.security import SECRET_KEY, ALGORITHM
-from app.models.models import Clinic, User, VerificationStatus
+from app.models.models import Clinic, RevokedToken, User, VerificationStatus
 from app.schemas.schemas import TokenData
 from app.services.security_audit import record_security_event
 
@@ -19,25 +19,36 @@ APPOINTMENT_WRITE_ROLES = CLINICAL_WRITE_ROLES | {"STAFF"}
 
 
 def get_current_user(request: Request, token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
-    if not token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
-
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         email: str = payload.get("sub")
         role: str = payload.get("role")
         clinic_id = payload.get("clinic_id")
-        if email is None or clinic_id is None:
+        jti = payload.get("jti")
+        token_type = payload.get("token_type", "access")
+        if email is None or clinic_id is None or token_type != "access":
             raise credentials_exception
-        token_data = TokenData(email=email, role=role, clinic_id=clinic_id)
+        token_data = TokenData(email=email, role=role, clinic_id=clinic_id, jti=jti, token_type=token_type)
     except InvalidTokenError:
         raise credentials_exception
-    
+
+    if token_data.jti:
+        revoked = db.query(RevokedToken.jti).filter(RevokedToken.jti == token_data.jti).first()
+        if revoked is not None:
+            raise credentials_exception
+
     user = (
         db.query(User)
         .join(Clinic)

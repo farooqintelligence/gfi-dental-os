@@ -57,7 +57,7 @@ export default function ProfessionalOdontogram() {
   const [aiPendingFindings, setAiPendingFindings] = useState([
     { tooth: 14, finding: 'Possible interproximal caries', confidence: '94%' },
     { tooth: 21, finding: 'Existing class III restoration', confidence: '98%' },
-    { tooth: 36, finding: 'Mild periapical radiolucency', confidence: '82%' }
+    { tooth: 19, finding: 'Mild periapical radiolucency', confidence: '82%' }
   ]);
 
   const handleApplyCondition = (surfaceKey: keyof SurfaceCondition) => {
@@ -81,9 +81,12 @@ export default function ProfessionalOdontogram() {
     const isSelected = selectedTooth === toothNum;
 
     return (
-      <div 
+      <button
+        type="button"
         key={toothNum}
         onClick={() => setSelectedTooth(toothNum)}
+        aria-label={`Tooth ${toothNum}: ${data.status}`}
+        aria-pressed={isSelected}
         className={`flex flex-col items-center cursor-pointer p-1.5 rounded-xl transition-all ${
           isSelected ? 'bg-neutral-800 ring-2 ring-white' : 'hover:bg-neutral-900/60'
         }`}
@@ -107,7 +110,7 @@ export default function ProfessionalOdontogram() {
         <span className="text-[8px] font-mono text-neutral-500 mt-1 truncate max-w-[42px]">
           {data.status.split(' ')[0]}
         </span>
-      </div>
+      </button>
     );
   };
 

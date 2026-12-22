@@ -1,30 +1,32 @@
+"""Experimental Gemini Live bidirectional voice helper (not wired to booking tools)."""
 from google.genai import types
 from app.services.ai_service import create_gemini_client
 
-client = None
 
 async def create_gemini_live_session():
-    global client
-    if client is None:
-        client = create_gemini_client()
-
-    # Use the live preview model designed for real-time bidirectional voice
+    """Open a Gemini Live audio session with read-only triage guidance."""
+    client = create_gemini_client()
     model_id = "gemini-2.5-flash"
-    
+
     config = types.LiveConnectConfig(
         response_modalities=["AUDIO"],
         system_instruction=types.Content(
-            parts=[types.Part.from_text(
-                "You are the elite autonomous AI receptionist for GFI Dental OS. "
-                "Your job is to answer patient calls, triage emergency dental pain, check chair availability, "
-                "and securely book appointments in English, Hindi, or Telugu with ultra-low latency."
-            )]
+            parts=[
+                types.Part.from_text(
+                    text=(
+                        "You are an advisory AI receptionist for GFI Dental OS. "
+                        "Triage dental urgency calmly in English, Hindi, or Telugu. "
+                        "Never diagnose, reveal unrelated records, or claim that an "
+                        "appointment has been booked or confirmed without human verification."
+                    )
+                )
+            ]
         ),
         speech_config=types.SpeechConfig(
             voice_config=types.VoiceConfig(
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name="Aoede")
             )
-        )
+        ),
     )
-    
+
     return client.aio.live.connect(model=model_id, config=config)

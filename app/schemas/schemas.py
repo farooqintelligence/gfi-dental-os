@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from datetime import datetime
 from typing import Optional
 
@@ -22,6 +22,8 @@ class UserCreate(BaseModel):
     clinic_scheduling_context: Optional[str] = Field(default=None, max_length=4000)
 
 class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     clinic_id: int
     email: EmailStr
@@ -29,12 +31,16 @@ class UserResponse(BaseModel):
     role: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
 class Token(BaseModel):
     access_token: str
     token_type: str
+    refresh_token: Optional[str] = None
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(min_length=20, max_length=4096)
+
+class LogoutRequest(BaseModel):
+    refresh_token: Optional[str] = Field(default=None, max_length=4096)
 
 class AuthSessionResponse(BaseModel):
     user_id: int
@@ -45,6 +51,8 @@ class TokenData(BaseModel):
     email: Optional[str] = None
     role: Optional[str] = None
     clinic_id: Optional[int] = None
+    jti: Optional[str] = None
+    token_type: Optional[str] = None
 
 # --- Patient Schemas ---
 class PatientCreate(BaseModel):
@@ -55,6 +63,8 @@ class PatientCreate(BaseModel):
     medical_history: Optional[str] = Field(default=None, max_length=4000)
 
 class PatientResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     clinic_id: int
     name: str
@@ -64,9 +74,6 @@ class PatientResponse(BaseModel):
     medical_history: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
 # --- Appointment Schemas ---
 class AppointmentCreate(BaseModel):
     patient_id: int = Field(gt=0)
@@ -75,6 +82,8 @@ class AppointmentCreate(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=4000)
 
 class AppointmentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     clinic_id: int
     patient_id: int
@@ -82,9 +91,6 @@ class AppointmentResponse(BaseModel):
     appointment_time: datetime
     status: str
     notes: Optional[str] = None
-
-    class Config:
-        from_attributes = True
 
 # --- Treatment Plan Schemas ---
 class TreatmentPlanCreate(BaseModel):
@@ -94,6 +100,8 @@ class TreatmentPlanCreate(BaseModel):
     cost: float = Field(ge=0, le=100000000)
 
 class TreatmentPlanResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     clinic_id: int
     patient_id: int
@@ -101,6 +109,3 @@ class TreatmentPlanResponse(BaseModel):
     procedure_name: str
     cost: float
     status: str
-
-    class Config:
-        from_attributes = True

@@ -1,8 +1,14 @@
 from enum import Enum
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Text, UniqueConstraint, Enum as SQLAlchemyEnum, Numeric, Boolean
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import datetime, timezone
 from app.core.database import Base
+
+
+def utc_now() -> datetime:
+    """Return a timezone-naive UTC timestamp matching existing DB column contracts."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
 
 class VerificationStatus(str, Enum):
     PENDING = "PENDING"
@@ -23,11 +29,12 @@ class Clinic(Base):
         SQLAlchemyEnum(VerificationStatus, native_enum=False, length=16),
         nullable=False,
         default=VerificationStatus.PENDING,
+        index=True,
     )
     operating_hours = Column(Text, nullable=True)
     scheduling_context = Column(Text, nullable=True)
-    subscription_status = Column(String, default="active", nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    subscription_status = Column(String, default="active", nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now)
 
     users = relationship("User", back_populates="clinic")
     patients = relationship("Patient", back_populates="clinic")
@@ -53,16 +60,17 @@ class User(Base):
     email = Column(String, unique=True, index=True, nullable=False)
     full_name = Column(String, nullable=False)
     hashed_password = Column(String, nullable=False)
-    role = Column(String, default="receptionist")
+    role = Column(String, default="receptionist", index=True)
     license_number = Column(String, unique=True, index=True, nullable=True)
     issuing_council = Column(String, nullable=True)
     verification_status = Column(
         SQLAlchemyEnum(VerificationStatus, native_enum=False, length=16),
         nullable=False,
         default=VerificationStatus.PENDING,
+        index=True,
     )
     license_certificate_path = Column(String, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
 
     clinic = relationship("Clinic", back_populates="users")
 
@@ -70,17 +78,43 @@ class User(Base):
     def is_verified(self) -> bool:
         return self.verification_status == VerificationStatus.VERIFIED
 
+
+class RevokedToken(Base):
+    __tablename__ = "revoked_tokens"
+
+    jti = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=True, index=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    revoked_at = Column(DateTime, default=utc_now, nullable=False)
+
+
+class RefreshSession(Base):
+    __tablename__ = "refresh_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    jti = Column(String(64), unique=True, index=True, nullable=False)
+    family_id = Column(String(64), index=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, index=True, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    revoked_at = Column(DateTime, nullable=True, index=True)
+    replaced_by_jti = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+
+
 class Patient(Base):
     __tablename__ = "patients"
 
     id = Column(Integer, primary_key=True, index=True)
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
-    name = Column(String, nullable=False)
+    name = Column(String, nullable=False, index=True)
     age = Column(Integer, nullable=False)
     gender = Column(String, nullable=False)
     phone = Column(String, index=True, nullable=False)
     medical_history = Column(String, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
 
     appointments = relationship("Appointment", back_populates="patient", cascade="all, delete-orphan")
     treatments = relationship("TreatmentPlan", back_populates="patient", cascade="all, delete-orphan")
@@ -93,12 +127,12 @@ class Appointment(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
-    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
     doctor_name = Column(String, nullable=False)
-    appointment_time = Column(DateTime, nullable=False)
-    status = Column(String, default="Scheduled")
+    appointment_time = Column(DateTime, nullable=False, index=True)
+    status = Column(String, default="Scheduled", index=True)
     notes = Column(String, nullable=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
 
     patient = relationship("Patient", back_populates="appointments")
     clinic = relationship("Clinic", back_populates="appointments")
@@ -108,12 +142,12 @@ class TreatmentPlan(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
-    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
     diagnosis = Column(String, nullable=False)
     procedure_name = Column(String, nullable=False)
     cost = Column(Float, nullable=False)
-    status = Column(String, default="Proposed")
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    status = Column(String, default="Proposed", index=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
 
     patient = relationship("Patient", back_populates="treatments")
     clinic = relationship("Clinic", back_populates="treatments")
@@ -124,10 +158,10 @@ class TelephonyCall(Base):
 
     id = Column(String, primary_key=True)
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
-    status = Column(String, nullable=False, default="processing")
+    status = Column(String, nullable=False, default="processing", index=True)
     intent = Column(String, nullable=True)
     processing_ms = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
 
     clinic = relationship("Clinic", back_populates="telephony_calls")
 
@@ -140,7 +174,7 @@ class SecurityAuditLog(Base):
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=True, index=True)
     event_type = Column(String, nullable=False, index=True)
     ip_address = Column(String(64), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
 
 
 class AuditLog(Base):
@@ -153,7 +187,7 @@ class AuditLog(Base):
     entity_type = Column(String(80), nullable=False, index=True)
     entity_id = Column(String(120), nullable=True)
     metadata_json = Column(Text, nullable=False, default="{}")
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
 
 
 class ECAHAuditLog(Base):
@@ -164,7 +198,7 @@ class ECAHAuditLog(Base):
     agent_type = Column(String, nullable=False, index=True)
     execution_time_ms = Column(Integer, nullable=False)
     payload_summary = Column(Text, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
 
     clinic = relationship("Clinic", back_populates="ecah_audit_logs")
 
@@ -176,7 +210,7 @@ class ClaimsAuditLog(Base):
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
     claim_status = Column(String, nullable=False, index=True)
     payout_amount = Column(Numeric(12, 2), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
 
     clinic = relationship("Clinic", back_populates="claims_audit_logs")
 
@@ -192,7 +226,7 @@ class LicenseReviewAuditLog(Base):
     new_status = Column(String(64), nullable=False)
     review_reason = Column(Text, nullable=False)
     ip_address = Column(String(64), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
 
 
 class BranchNode(Base):
@@ -204,8 +238,8 @@ class BranchNode(Base):
     device_fingerprint = Column(String(128), nullable=False)
     signing_public_key = Column(Text, nullable=False)
     last_sync_timestamp = Column(DateTime, nullable=True)
-    is_active = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
 
     clinic = relationship("Clinic", back_populates="branch_nodes")
 
@@ -227,7 +261,7 @@ class BranchSyncAuditLog(Base):
     conflict_count = Column(Integer, nullable=False)
     payload_sha256 = Column(String(64), nullable=False)
     result_summary = Column(Text, nullable=False)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
 
     __table_args__ = (
         UniqueConstraint("branch_id", "batch_id", name="uq_branch_sync_batch"),
@@ -243,7 +277,7 @@ class InventoryItem(Base):
     name = Column(String(200), nullable=False)
     quantity = Column(Numeric(12, 3), nullable=False)
     unit = Column(String(40), nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
 
     clinic = relationship("Clinic", back_populates="inventory_items")
 
@@ -261,7 +295,7 @@ class AgentExecutionTraceLog(Base):
     token_consumption = Column(Integer, nullable=False, default=0)
     status = Column(String(16), nullable=False)
     attempt_number = Column(Integer, nullable=False, default=1)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
 
     clinic = relationship("Clinic", back_populates="agent_execution_traces")
 
@@ -275,33 +309,37 @@ class IdempotencyRecord(Base):
     idempotency_key = Column(String(36), nullable=False)
     request_sha256 = Column(String(64), nullable=False)
     state = Column(String(16), nullable=False, default="PROCESSING", index=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+    updated_at = Column(DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
     clinic = relationship("Clinic", back_populates="idempotency_records")
 
     __table_args__ = (
         UniqueConstraint("clinic_id", "operation", "idempotency_key", name="uq_idempotency_clinic_operation_key"),
     )
+
+
 class InsuranceClaim(Base):
     __tablename__ = "insurance_claims"
     id = Column(Integer, primary_key=True, index=True)
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
-    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False)
-    treatment_plan_id = Column(Integer, ForeignKey("treatment_plans.id"), nullable=False)
-    status = Column(String, default="Generated")
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
+    treatment_plan_id = Column(Integer, ForeignKey("treatment_plans.id"), nullable=False, index=True)
+    status = Column(String, default="Generated", index=True)
     packet_data = Column(Text, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
+
 
 class RecallCampaign(Base):
     __tablename__ = "recall_campaigns"
     id = Column(Integer, primary_key=True, index=True)
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
-    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
     trigger_reason = Column(String, nullable=False)
     message_content = Column(Text, nullable=False)
-    status = Column(String, default="Pending")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    status = Column(String, default="Pending", index=True)
+    created_at = Column(DateTime, default=utc_now)
+
 
 class PurchaseOrder(Base):
     __tablename__ = "purchase_orders"
@@ -310,15 +348,16 @@ class PurchaseOrder(Base):
     supplier_name = Column(String, nullable=False)
     items_json = Column(Text, nullable=False)
     total_cost = Column(Numeric(12, 2), nullable=False)
-    status = Column(String, default="Draft")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    status = Column(String, default="Draft", index=True)
+    created_at = Column(DateTime, default=utc_now)
+
 
 class ClinicalAudit(Base):
     __tablename__ = "clinical_audits"
     id = Column(Integer, primary_key=True, index=True)
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
-    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
     procedure_name = Column(String, nullable=False)
-    safety_status = Column(String, nullable=False)
+    safety_status = Column(String, nullable=False, index=True)
     audit_notes = Column(Text, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)

@@ -22,14 +22,14 @@ def verify_license_reviewer(
     request: Request,
     current_user: User = Depends(verify_active_clinic_user),
     db: Session = Depends(get_db),
-) -> str:
+) -> User:
     if current_user.role != "SUPER_ADMIN":
         record_security_event(db, request, "LICENSE_REVIEWER_AUTH_FAILED", current_user)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="License review access requires a super administrator.",
         )
-    return str(current_user.id)
+    return current_user
 
 
 class LicenseReviewQueueEntry(BaseModel):
@@ -60,7 +60,9 @@ class LicenseReviewDecisionResponse(BaseModel):
 
 @router.get("/pending", response_model=list[LicenseReviewQueueEntry])
 def get_pending_license_reviews(
-    reviewer_id: str = Depends(verify_license_reviewer),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+    reviewer: User = Depends(verify_license_reviewer),
     db: Session = Depends(get_db),
 ):
     pending_users = (
@@ -68,6 +70,8 @@ def get_pending_license_reviews(
         .join(Clinic, Clinic.id == User.clinic_id)
         .filter(User.verification_status == VerificationStatus.PENDING)
         .order_by(User.created_at.asc())
+        .offset(skip)
+        .limit(limit)
         .all()
     )
     certificate_root = license_certificate_directory()
@@ -98,7 +102,9 @@ def get_pending_license_reviews(
 
 @router.get("/verified", response_model=list[LicenseReviewQueueEntry])
 def get_verified_license_accounts(
-    reviewer_id: str = Depends(verify_license_reviewer),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+    reviewer: User = Depends(verify_license_reviewer),
     db: Session = Depends(get_db),
 ):
     verified_users = (
@@ -106,6 +112,8 @@ def get_verified_license_accounts(
         .join(Clinic, Clinic.id == User.clinic_id)
         .filter(User.verification_status == VerificationStatus.VERIFIED)
         .order_by(User.created_at.asc())
+        .offset(skip)
+        .limit(limit)
         .all()
     )
     certificate_root = license_certificate_directory()
@@ -137,7 +145,7 @@ def get_verified_license_accounts(
 @router.get("/audit")
 def get_license_review_audit(
     limit: int = Query(default=50, ge=1, le=200),
-    reviewer_id: str = Depends(verify_license_reviewer),
+    reviewer: User = Depends(verify_license_reviewer),
     db: Session = Depends(get_db),
 ):
     rows = (
@@ -166,7 +174,7 @@ def get_license_review_audit(
 def download_license_certificate(
     user_id: int,
     request: Request,
-    reviewer_id: str = Depends(verify_license_reviewer),
+    reviewer: User = Depends(verify_license_reviewer),
     db: Session = Depends(get_db),
 ):
     user = db.query(User).filter(User.id == user_id).first()
@@ -182,12 +190,13 @@ def download_license_certificate(
     if not certificate_path.is_file():
         raise HTTPException(status_code=404, detail="License certificate not found")
 
-    record_security_event(db, request, "LICENSE_CERTIFICATE_VIEWED", user)
+    record_security_event(db, request, "LICENSE_CERTIFICATE_VIEWED", reviewer)
     media_type = mimetypes.guess_type(certificate_path.name)[0] or "application/octet-stream"
     return FileResponse(
         path=certificate_path,
         media_type=media_type,
         filename=f"license-certificate-{user_id}{certificate_path.suffix}",
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 
@@ -196,9 +205,10 @@ def decide_license_review(
     user_id: int,
     decision: LicenseReviewDecision,
     request: Request,
-    reviewer_id: str = Depends(verify_license_reviewer),
+    reviewer: User = Depends(verify_license_reviewer),
     db: Session = Depends(get_db),
 ):
+    reviewer_id = str(reviewer.id)
     if len(decision.review_reason.strip()) < 5:
         raise HTTPException(status_code=422, detail="Review reason must contain at least five non-space characters")
 

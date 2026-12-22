@@ -78,7 +78,7 @@ def register_tenant(
         name=tenant_in.name,
         region=tenant_in.region,
         compliance_framework=tenant_in.compliance_framework or "HIPAA_DPDP",
-        created_at=datetime.utcnow(),
+        created_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(tenant_obj)
     db.flush()  # Flush to populate tenant_obj.id
@@ -90,7 +90,7 @@ def register_tenant(
             contract_title=tenant_in.initial_contract.contract_title,
             sla_terms=tenant_in.initial_contract.sla_terms,
             status=tenant_in.initial_contract.status or "Active",
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
         db.add(contract_obj)
 
@@ -197,7 +197,7 @@ def add_contract(
         contract_title=contract_in.contract_title,
         sla_terms=contract_in.sla_terms,
         status=contract_in.status or "Active",
-        created_at=datetime.utcnow(),
+        created_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(contract_obj)
     db.commit()

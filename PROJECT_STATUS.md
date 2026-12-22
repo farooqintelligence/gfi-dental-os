@@ -1,5 +1,7 @@
 # GFI Dental OS - Comprehensive Technical Audit
 
+> **Status Addendum (2026-12-22):** This document is a historical read-only audit snapshot from **2026-11-21**. Many defects noted below have since been remediated and verified (`113` passing pytest tests, `1` warning; `0` ESLint errors/warnings; `0` TypeScript errors; Next.js Webpack build passing): server-side JWT revocation & refresh-token rotation with replay detection (`app/api/v1/auth.py`, `app/core/security.py`), BFF `HttpOnly` cookies & CSRF protection, sliding-window per-process rate limiting, OWASP security headers, structured JSON request logging, egress-gated `clinical/audit-tooth`, JSON-body ECAH routes, audited `GET /api/v1/treatments/`, fixed `/api/v1/agents/*` routes, hardened non-root `Dockerfile` + `.dockerignore`, `scripts/backup_db.py`, `docs/database-and-recovery.md`, `tests/test_agent_evals.py`, and dashboard/odontogram fixes. Remaining deferred items (full PostgreSQL Alembic baseline, `TreatmentPlan.cost` `Float` -> `Numeric(12, 2)`, Redis-backed rate limiter, single-flight refresh lock for future auto-refresh, historical Git cleanup in `SECURITY.md`) are tracked in [README.md](./README.md).
+
 **Audit date:** 2026-11-21
 
 This was a read-only source audit. No source files, databases, dependencies, deployment scripts, or test suites were modified or executed.

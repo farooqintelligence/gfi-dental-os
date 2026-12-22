@@ -8,7 +8,7 @@ import json
 import logging
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from time import perf_counter
 from typing import Any, Dict, List, Literal, Optional, TypeVar
 
@@ -342,7 +342,7 @@ class ECAHMultiAgentMesh:
         if any(rf in lower for rf in red_flags):
             return {
                 "agent": "emergency_triage_agent",
-                "engine": f"{self.model} (Clinical Rule Engine)",
+                "engine": "deterministic-rule-engine (simulated fallback)",
                 "triage_level": "Red",
                 "priority_score": 95,
                 "clinical_urgency": "Immediate Emergency Room / Surgical Referral (< 1 Hour)",
@@ -360,7 +360,7 @@ class ECAHMultiAgentMesh:
         elif any(yf in lower for yf in yellow_flags):
             return {
                 "agent": "emergency_triage_agent",
-                "engine": f"{self.model} (Clinical Rule Engine)",
+                "engine": "deterministic-rule-engine (simulated fallback)",
                 "triage_level": "Yellow",
                 "priority_score": 75,
                 "clinical_urgency": "Urgent Same-Day Clinical Review (Within 4-12 Hours)",
@@ -378,7 +378,7 @@ class ECAHMultiAgentMesh:
         else:
             return {
                 "agent": "emergency_triage_agent",
-                "engine": f"{self.model} (Clinical Rule Engine)",
+                "engine": "deterministic-rule-engine (simulated fallback)",
                 "triage_level": "Green",
                 "priority_score": 25,
                 "clinical_urgency": "Routine Clinical Appointment",
@@ -519,7 +519,7 @@ class ECAHMultiAgentMesh:
 
         return {
             "agent": "compliance_audit_agent",
-            "engine": f"{self.model} (Statutory Compliance Engine)",
+            "engine": "deterministic-rule-engine (simulated fallback)",
             "compliance_status": compliance_status,
             "hipaa_audit": {
                 "status": "FLAGGED" if any("SSN" in p or "Phone" in p for p in pii_detected) else "COMPLIANT",
@@ -560,7 +560,7 @@ class ECAHMultiAgentMesh:
                 "workflow_type": "emergency_triage",
                 "status": "success",
                 "model": self.model,
-                "execution_timestamp": datetime.utcnow().isoformat(),
+                "execution_timestamp": datetime.now(timezone.utc).isoformat(),
                 "result": result,
             }
         elif w_type in ("compliance_audit", "compliance", "audit", "hipaa_dpdp"):
@@ -569,7 +569,7 @@ class ECAHMultiAgentMesh:
                 "workflow_type": "compliance_audit",
                 "status": "success",
                 "model": self.model,
-                "execution_timestamp": datetime.utcnow().isoformat(),
+                "execution_timestamp": datetime.now(timezone.utc).isoformat(),
                 "result": result,
             }
         elif w_type in ("full_mesh", "all", "orchestrated", "ecah_full_sweep"):
@@ -581,7 +581,7 @@ class ECAHMultiAgentMesh:
                 "workflow_type": "full_mesh",
                 "status": "success",
                 "model": self.model,
-                "execution_timestamp": datetime.utcnow().isoformat(),
+                "execution_timestamp": datetime.now(timezone.utc).isoformat(),
                 "result": {
                     "emergency_triage": triage_res,
                     "compliance_audit": audit_res,
@@ -594,7 +594,7 @@ class ECAHMultiAgentMesh:
                 "workflow_type": workflow_type,
                 "status": "unrecognized_workflow_type",
                 "model": self.model,
-                "execution_timestamp": datetime.utcnow().isoformat(),
+                "execution_timestamp": datetime.now(timezone.utc).isoformat(),
                 "error": f"Invalid workflow_type '{workflow_type}'. Supported: 'emergency_triage', 'compliance_audit', 'full_mesh'.",
             }
 

@@ -19,7 +19,7 @@ export default function LicenseReviewPage() {
   const [pendingAccounts, setPendingAccounts] = useState<LicenseReviewEntry[]>([]);
   const [verifiedAccounts, setVerifiedAccounts] = useState<LicenseReviewEntry[]>([]);
   const [auditHistory, setAuditHistory] = useState<LicenseReviewAuditEntry[]>([]);
-  const [reviewReason, setReviewReason] = useState('');
+  const [reviewReasons, setReviewReasons] = useState<Record<number, string>>({});
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -42,15 +42,20 @@ export default function LicenseReviewPage() {
   }
 
   async function handleDecision(userId: number, decision: 'VERIFIED' | 'REJECTED' | 'REVOKED') {
-    if (reviewReason.trim().length < 5) {
+    const reason = (reviewReasons[userId] ?? '').trim();
+    if (reason.length < 5) {
       setError('Enter a review reason of at least five characters.');
       return;
     }
     setBusy(true);
     setError('');
     try {
-      await decideLicenseReview(userId, decision, reviewReason.trim());
-      setReviewReason('');
+      await decideLicenseReview(userId, decision, reason);
+      setReviewReasons((prev) => {
+        const next = { ...prev };
+        delete next[userId];
+        return next;
+      });
       await loadView(view);
     } catch (decisionError) {
       setError(decisionError instanceof Error ? decisionError.message : 'Unable to save the review decision.');
@@ -68,7 +73,7 @@ export default function LicenseReviewPage() {
       anchor.href = objectUrl;
       anchor.download = `license-certificate-${userId}`;
       anchor.click();
-      URL.revokeObjectURL(objectUrl);
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     } catch (downloadError) {
       setError(downloadError instanceof Error ? downloadError.message : 'Unable to download certificate.');
     }
@@ -159,19 +164,10 @@ export default function LicenseReviewPage() {
           </div>
         ) : (
           <div className="space-y-4">
-            <label className="block max-w-3xl text-xs text-neutral-300">
-              Reviewer rationale (required for every decision)
-              <textarea
-                required
-                minLength={5}
-                maxLength={2000}
-                rows={2}
-                value={reviewReason}
-                onChange={(event) => setReviewReason(event.target.value)}
-                className="mt-2 w-full border border-neutral-700 bg-black px-3 py-2.5 text-sm text-white outline-none focus:border-neutral-400"
-              />
-            </label>
-            {accounts.map((account) => (
+            {accounts.map((account) => {
+              const reasonText = reviewReasons[account.user_id] ?? '';
+              const canDecide = !busy && reasonText.trim().length >= 5;
+              return (
               <article key={account.user_id} className="border border-neutral-800 bg-neutral-950 p-5">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="space-y-1 text-sm">
@@ -189,24 +185,39 @@ export default function LicenseReviewPage() {
                     <Download className="h-4 w-4" /> View certificate
                   </button>
                 </div>
+                <label className="mt-4 block max-w-3xl text-xs text-neutral-300">
+                  Reviewer rationale (minimum 5 characters)
+                  <textarea
+                    required
+                    minLength={5}
+                    maxLength={2000}
+                    rows={2}
+                    value={reasonText}
+                    onChange={(event) =>
+                      setReviewReasons((prev) => ({ ...prev, [account.user_id]: event.target.value }))
+                    }
+                    className="mt-2 w-full border border-neutral-700 bg-black px-3 py-2.5 text-sm text-white outline-none focus:border-neutral-400"
+                  />
+                </label>
                 <div className="mt-5 flex flex-wrap gap-2">
                   {view === 'pending' ? (
                     <>
-                      <button type="button" onClick={() => void handleDecision(account.user_id, 'VERIFIED')} disabled={busy || !reviewReason.trim()} className="inline-flex items-center gap-2 bg-emerald-300 px-3 py-2 text-xs font-semibold text-black disabled:opacity-40">
+                      <button type="button" onClick={() => void handleDecision(account.user_id, 'VERIFIED')} disabled={!canDecide} className="inline-flex items-center gap-2 bg-emerald-300 px-3 py-2 text-xs font-semibold text-black disabled:opacity-40">
                         <Check className="h-4 w-4" /> Approve and verify
                       </button>
-                      <button type="button" onClick={() => void handleDecision(account.user_id, 'REJECTED')} disabled={busy || !reviewReason.trim()} className="inline-flex items-center gap-2 border border-rose-800 px-3 py-2 text-xs text-rose-200 disabled:opacity-40">
+                      <button type="button" onClick={() => void handleDecision(account.user_id, 'REJECTED')} disabled={!canDecide} className="inline-flex items-center gap-2 border border-rose-800 px-3 py-2 text-xs text-rose-200 disabled:opacity-40">
                         <X className="h-4 w-4" /> Reject
                       </button>
                     </>
                   ) : (
-                    <button type="button" onClick={() => void handleDecision(account.user_id, 'REVOKED')} disabled={busy || !reviewReason.trim()} className="inline-flex items-center gap-2 border border-rose-800 px-3 py-2 text-xs text-rose-200 disabled:opacity-40">
+                    <button type="button" onClick={() => void handleDecision(account.user_id, 'REVOKED')} disabled={!canDecide} className="inline-flex items-center gap-2 border border-rose-800 px-3 py-2 text-xs text-rose-200 disabled:opacity-40">
                       <ShieldAlert className="h-4 w-4" /> Revoke license access
                     </button>
                   )}
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

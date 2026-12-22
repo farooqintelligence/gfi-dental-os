@@ -639,13 +639,14 @@ class Phase1SecurityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_ecah_status_does_not_claim_live_operation_without_provider(self):
-        response = self.client.get("/api/v1/ecah/status")
+        self.assertEqual(self.client.get("/api/v1/ecah/status").status_code, 401)
+        response = self.client.get("/api/v1/ecah/status", headers=self.auth_headers)
         self.assertEqual(response.status_code, 200)
         status_data = response.json()
-        self.assertIn(status_data["status"], {"configured", "simulated"})
-        self.assertIn(status_data["mode"], {"demo", "live", "fallback"})
+        self.assertIn(status_data["status"], {"configured", "demo", "unavailable"})
+        self.assertIn(status_data["mode"], {"demo", "live", "unavailable"})
         if not status_data["live_genai_client_connected"]:
-            self.assertEqual(status_data["status"], "simulated")
+            self.assertIn(status_data["status"], {"demo", "unavailable"})
 
     def test_ecah_provider_failure_returns_safe_unavailable_response(self):
         with patch(
@@ -654,7 +655,7 @@ class Phase1SecurityTests(unittest.TestCase):
         ):
             response = self.client.post(
                 "/api/v1/ecah/triage",
-                params={"symptoms": "synthetic test input"},
+                json={"symptoms": "synthetic test input"},
                 headers=self.auth_headers,
             )
         self.assertEqual(response.status_code, 503)

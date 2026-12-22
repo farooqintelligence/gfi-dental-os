@@ -62,15 +62,17 @@ flowchart LR
 
 | Capability | Implementation | Location |
 |---|---|---|
-| **Multi-Tenant RBAC & Auth** | HS256 JWT + DB-backed active clinic/license/role resolution, Next.js BFF HttpOnly cookie & CSRF protection, legacy token cleanup | `app/api/v1/deps.py`, `app/core/security.py`, `frontend/app/api/backend/[...path]/route.ts` |
-| **Async AI Receptionist & Triage** | Inbound telephony triage webhook, `appointment_triage` and `treatment_summary` workflows, Gemini 2.5 Flash structured outputs | `app/api/v1/ai_workflows.py`, `app/api/v1/telephony_mesh.py`, `app/services/ai_service.py` |
-| **Multi-Agent Orchestration & Swarm** | 4-agent ECAH sweep, 5-agent supervised swarm with retries, Redis `AES-GCM` tenant-bound context, circuit breakers, idempotency keys | `app/core/agent_supervisor.py`, `app/api/v1/agent_swarm.py`, `app/services/ecah_service.py`, `app/services/resilience.py` |
+| **Multi-Tenant RBAC & Auth Lifecycle** | HS256 JWT with `jti`/`iat`/`token_type`, server-side access-token revocation (`RevokedToken`), hashed refresh-token rotation with family replay detection (`RefreshSession`), DB-backed active clinic/license/role resolution, Next.js BFF `HttpOnly` cookies (`gfi_session`, `gfi_refresh`), CSRF double-submit & rotation, 6 MB proxy cap | `app/api/v1/auth.py`, `app/api/v1/deps.py`, `app/core/security.py`, `frontend/app/api/backend/[...path]/route.ts` |
+| **API Security & Observability** | Sliding-window per-process rate limiting (`429` + `Retry-After` on login/register/refresh/telephony), OWASP security headers (FastAPI + Next.js), staging/prod CORS strictness, OpenAPI disabled in `production`, PHI-safe structured JSON request logging with `X-Request-ID` | `app/main.py`, `frontend/next.config.ts` |
+| **Core Clinical & Operational Routes** | Clinic-scoped `patients`, `appointments`, `treatments` (including paginated audited `GET /api/v1/treatments/`), JSON-body ECAH routes (no PHI in URL query params), egress-gated `clinical/audit-tooth`, audited draft-only `/api/v1/agents/*` | `app/api/v1/treatments.py`, `app/api/v1/ecah.py`, `app/api/v1/clinical.py`, `app/api/v1/agents.py` |
+| **Async AI Receptionist & Triage** | Inbound telephony triage webhook, `appointment_triage` and `treatment_summary` workflows, Gemini 2.5 Flash structured JSON outputs | `app/api/v1/ai_workflows.py`, `app/api/v1/telephony_mesh.py`, `app/services/ai_service.py` |
+| **Multi-Agent Orchestration & Evals** | 4-agent ECAH sweep, 5-agent supervised swarm with retries, Redis `AES-256-GCM` tenant-bound context (`clinic_id` AAD), circuit breakers, deterministic offline agent evaluation & security harness | `app/core/agent_supervisor.py`, `app/api/v1/agent_swarm.py`, `app/services/ecah_service.py`, `tests/test_agent_evals.py` |
 | **Claims Pre-Audit & Advisory AI** | CDT code validation, supplied tariff estimation, structured compliance notes (draft/advisory only — no live payer submission) | `app/api/v1/claims_clearinghouse.py`, `app/services/claims_service.py` |
 | **Offline-First Fleet Sync** | Ed25519 signed branch payloads, nested DB transactions, server-wins conflict detection and audit logging | `app/api/v1/fleet_sync.py`, `frontend/lib/fleetSync.ts` |
-| **Enterprise Tenant Registry** | DSO tenant and SLA contract models with compliance posture reporting (marked `NOT_ASSESSED` until independently verified) | `app/api/v1/enterprise.py`, `app/models/enterprise_saas.py` |
-| **Agent Workforce Subsystem** | Isolated SQLite DB, explicit handler registry (`local.echo`, `local.delegate`), recursion/descendant ceilings, human approval workflow | `app/workforce/`, `app/api/v1/workforce.py`, `docs/agent-workforce.md` |
-| **Database & Migrations** | SQLAlchemy 2.0 ORM, environment-driven PostgreSQL/Supabase URL enforcement in `staging`/`production`, Alembic metadata wired to core + enterprise models | `app/core/config.py`, `app/core/database.py`, `alembic/env.py`, `alembic/versions/` |
-| **Deployment & Probes** | Python 3.11 Docker image with `$PORT` support, Render-compatible defaults, PaaS `Procfile`, `/health`, `/api/health`, `/ready` | `Dockerfile`, `Procfile`, `runtime.txt`, `app/main.py` |
+| **Enterprise Tenant & License Review** | DSO tenant/SLA contract models (`NOT_ASSESSED` compliance posture), paginated `SUPER_ADMIN` license review queues, reviewer-attributed download audits with `nosniff` | `app/api/v1/enterprise.py`, `app/api/v1/license_reviews.py`, `app/models/enterprise_saas.py` |
+| **Agent Workforce Subsystem** | Isolated SQLite/PostgreSQL DB, explicit handler registry (`local.echo`, `local.delegate`), recursion/descendant ceilings, exact-permission approval checks, handler timeouts | `app/workforce/`, `app/api/v1/workforce.py`, `docs/agent-workforce.md` |
+| **Database, Migrations & Backups** | SQLAlchemy 2.0 ORM with FK/status indexes, Postgres `pool_pre_ping=True`, SQLite `PRAGMA foreign_keys=ON`, Alembic `postgresql+psycopg://` & `postgres://` normalization, safe backup utility & recovery runbook | `app/core/config.py`, `app/core/database.py`, `alembic/env.py`, `scripts/backup_db.py`, `docs/database-and-recovery.md` |
+| **Hardened Deployment & Probes** | Non-root Python 3.11 Docker image with `.dockerignore`, `HEALTHCHECK`, `$PORT` support, `--proxy-headers`, graceful shutdown, PaaS `Procfile`, `/health`, `/api/health`, `/ready` | `Dockerfile`, `.dockerignore`, `Procfile`, `runtime.txt`, `app/main.py` |
 
 ---
 
@@ -96,11 +98,12 @@ gfi-dental-os/
 │   ├── components/             # Agent, ECAH, claims, fleet sync, and odontogram panels
 │   └── lib/                    # Typed API client and encrypted offline fleet sync helper
 ├── alembic/                    # Alembic config and migrations (env.py binds core + enterprise metadata)
-├── docs/                       # Architecture notes, workforce docs, and UI preview assets
-├── scripts/                    # Cross-platform quickstart, dev, seed, and test runners
-├── tests/                      # Pytest suite (security, egress, startup, demo mode, workforce)
+├── docs/                       # Architecture, workforce, DB recovery docs, and UI preview
+├── scripts/                    # Quickstart, dev, seed, test, and DB backup utilities (backup_db.py)
+├── tests/                      # Pytest suite (113 tests: security, auth lifecycle, egress, agent evals, workforce)
+├── .dockerignore               # Excludes secrets, DBs, VCS, and build artifacts from Docker context
 ├── .env.example                # Environment variable template (zero secrets)
-├── Dockerfile                  # Production-style Python 3.11 container (port 10000 / $PORT)
+├── Dockerfile                  # Non-root Python 3.11 container with HEALTHCHECK (port 10000 / $PORT)
 ├── Procfile                    # PaaS web process definition
 ├── runtime.txt                 # Python 3.11.11 runtime pin
 ├── requirements.txt            # Backend Python dependencies
@@ -177,24 +180,28 @@ alembic upgrade head
 
 ## Verification & Quality Checks
 
-Run all workspace checks from the repository root:
+Latest verified suite results:
 
 ```bash
-npm run lint       # ESLint across Next.js frontend
-npm run typecheck  # TypeScript strict check (tsc --noEmit)
-npm test           # Pytest suite (security, egress, startup, demo mode, workforce)
-npm run build      # Next.js production build
+npm run lint                                    # Passed: 0 errors, 0 warnings
+npm run typecheck                               # Passed: 0 errors (tsc --noEmit)
+npm test                                        # Passed: 113 passed, 1 warning (Starlette httpx2 deprecation)
+npm run build --prefix frontend -- --webpack    # Passed: all 8 routes built cleanly
 ```
+
+*(Note: default Turbopack `next build` hit a local Windows PostCSS loopback restriction `EACCES`; `--webpack` builds cleanly.)*
 
 ---
 
 ## Honest Prototype Limitations
 
 To keep engineering claims transparent:
-- Core patient/appointment/treatment/audit/workforce/enterprise flows have server-side auth and tenant checks, but a complete route-by-route enterprise authorization audit and baseline PostgreSQL migration remain planned work.
-- Session cookies clear on logout, but server-side JWT revocation and refresh-token rotation are not yet implemented.
-- Insurance, retention, inventory, and claims outputs are **draft/advisory only**; no real payer submissions, patient messages, or supplier orders are executed.
-- Historical Git cleanup and database credential rotation caveats are documented transparently in [SECURITY.md](./SECURITY.md).
+- **Rate limiting:** Implemented as an in-memory per-process sliding window; multi-replica production deployments should move counters to Redis.
+- **Refresh-token concurrency:** The browser BFF does not auto-retry `401` responses with `/auth/refresh` (it clears cookies on `401`), so concurrent browser requests do not trigger false replay revocations today. Direct API clients calling `POST /api/v1/auth/refresh` concurrently with the same token *will* trigger family-wide `REFRESH_TOKEN_REPLAY_DETECTED` revocation because no grace window or single-flight lock exists yet.
+- **Database baseline & column types:** The current Alembic revision only creates `audit_logs` (not a full baseline for fresh PostgreSQL deployments), and `TreatmentPlan.cost` remains `Float` (deferred to the PostgreSQL baseline migration to match `Numeric(12, 2)` on `ClaimsAuditLog` and `PurchaseOrder`).
+- **Audit & CRUD scope:** Core, auth, agents, clinical, treatments, and license review paths are audited; full coverage across `enterprise.py`, `workforce.py`, direct `ecah.py` routes, and full update/delete/scheduling conflict workflows remain planned work.
+- **Advisory-only AI workflows:** Insurance, retention, inventory, and claims outputs are **draft/advisory only**; no real payer submissions, patient messages, supplier orders, tool-calling receptionist actions, or RAG pipelines are active.
+- **Historical exposure:** Historical Git cleanup and database credential rotation caveats are documented transparently in [SECURITY.md](./SECURITY.md).
 
 ---
 
@@ -205,3 +212,4 @@ To keep engineering claims transparent:
 - [docs/](./docs/) — Extended technical documentation:
   - [docs/architecture.md](./docs/architecture.md) — Auth/BFF flow, tenant boundaries, and AI data flow
   - [docs/agent-workforce.md](./docs/agent-workforce.md) — Isolated Workforce database, handler registry, and safety ceilings
+  - [docs/database-and-recovery.md](./docs/database-and-recovery.md) — Database topology, Alembic guidance, backups, and restore drills

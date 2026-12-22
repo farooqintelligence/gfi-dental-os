@@ -39,7 +39,7 @@ def require_postgresql_database_url(database_url: str, setting_name: str) -> str
     except ArgumentError as exc:
         raise RuntimeError(f"{setting_name} must be a valid PostgreSQL URL") from exc
 
-    if parsed_url.get_backend_name() != "postgresql":
+    if parsed_url.get_backend_name() not in {"postgresql", "postgres"}:
         raise RuntimeError(
             f"{setting_name} must use PostgreSQL in staging and production"
         )

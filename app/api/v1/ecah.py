@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.services.ai_service import GeminiServiceError
 from app.services.ecah_service import ecah_mesh
-from app.api.v1.deps import verify_active_dentist
+from app.api.v1.deps import verify_active_clinic_user, verify_active_dentist
 from app.models.models import User
 from app.core.config import demo_mode_enabled
 
@@ -36,6 +36,24 @@ class ECAHRequest(BaseModel):
         max_length=20000,
         description="Clinical symptoms narrative or clinical encounter notes for evaluation",
         examples=["Patient reports throbbing pain in lower right molar with swelling spreading to jaw."],
+    )
+
+
+class ECAHTriageRequest(BaseModel):
+    symptoms: str = Field(
+        ...,
+        min_length=1,
+        max_length=20000,
+        description="Clinical symptoms narrative for emergency triage evaluation",
+    )
+
+
+class ECAHAuditRequest(BaseModel):
+    clinical_notes: str = Field(
+        ...,
+        min_length=1,
+        max_length=20000,
+        description="Clinical encounter notes for advisory compliance screening",
     )
 
 
@@ -90,14 +108,14 @@ async def execute_mesh(
 @router.post(
     "/triage",
     summary="Execute Emergency Triage Agent",
-    description="Direct endpoint for evaluating acute dental emergencies and urgency levels.",
+    description="Direct endpoint for evaluating acute dental emergencies and urgency levels via JSON body (never URL query params).",
 )
 async def emergency_triage(
-    symptoms: str,
+    request: ECAHTriageRequest,
     current_user: User = Depends(verify_active_dentist),
 ):
     try:
-        return await ecah_mesh.run_emergency_triage_agent(symptoms)
+        return await ecah_mesh.run_emergency_triage_agent(request.symptoms)
     except GeminiServiceError as exc:
         logger.warning("ECAH triage request failed (%s)", type(exc).__name__)
         raise HTTPException(
@@ -109,14 +127,14 @@ async def emergency_triage(
 @router.post(
     "/audit",
     summary="Execute Statutory Compliance Audit Agent",
-    description="Direct endpoint for scanning clinical notes for HIPAA §164.312 and DPDP Act 2023 compliance.",
+    description="Direct endpoint for advisory screening of clinical notes via JSON body (never URL query params).",
 )
 async def compliance_audit(
-    clinical_notes: str,
+    request: ECAHAuditRequest,
     current_user: User = Depends(verify_active_dentist),
 ):
     try:
-        return await ecah_mesh.run_compliance_audit_agent(clinical_notes)
+        return await ecah_mesh.run_compliance_audit_agent(request.clinical_notes)
     except GeminiServiceError as exc:
         logger.warning("ECAH audit request failed (%s)", type(exc).__name__)
         raise HTTPException(
@@ -130,18 +148,19 @@ async def compliance_audit(
     summary="ECAH Mesh Status & Diagnostics",
     description="Inspects active model, Gemini GenAI client initialization, and agent capabilities.",
 )
-def get_mesh_status():
+def get_mesh_status(
+    current_user: User = Depends(verify_active_clinic_user),
+):
     live_client_connected = ecah_mesh.client is not None
     demo_mode = demo_mode_enabled()
     return {
         "service": "ECAH Multi-Agent Mesh",
         "model": ecah_mesh.model,
         "live_genai_client_connected": live_client_connected,
-        "mode": "demo" if demo_mode else "live" if live_client_connected else "fallback",
+        "mode": "demo" if demo_mode else "live" if live_client_connected else "unavailable",
         "agents": [
             "emergency_triage_agent (Severity 0-100, Red/Yellow/Green triage)",
-            "compliance_audit_agent (US HIPAA §164.312 & India DPDP Act 2023 §8-9)",
+            "compliance_audit_agent (Advisory US HIPAA §164.312 & India DPDP Act 2023 §8-9 screening)",
         ],
-        "status": "configured" if live_client_connected and not demo_mode else "simulated",
+        "status": "configured" if live_client_connected and not demo_mode else "demo" if demo_mode else "unavailable",
     }
-

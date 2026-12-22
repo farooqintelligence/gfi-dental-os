@@ -33,9 +33,9 @@ async def process_clinical_workflow(
     workflow: str,
     clinical_data: dict[str, Any],
 ) -> str:
+    """Process already clinic-scoped clinical data with Gemini."""
     from app.services.resilience import call_gemini_resilient
 
-    """Process already clinic-scoped clinical data with Gemini."""
     if demo_mode_enabled():
         return (
             f"DEMO MODE: '{workflow}' received a clinic-scoped record. "
@@ -84,9 +84,9 @@ async def process_inbound_call(
     operating_hours: str | None = None,
     scheduling_context: str | None = None,
 ) -> dict[str, str | None]:
+    """Create a receptionist response without claiming external actions were completed."""
     from app.services.resilience import call_gemini_resilient
 
-    """Create a receptionist response without claiming external actions were completed."""
     if demo_mode_enabled():
         normalized = spoken_utterance.casefold()
         if any(term in normalized for term in ("breathing", "swelling", "emergency", "severe pain")):
@@ -132,6 +132,9 @@ async def process_inbound_call(
             operation=lambda: client.aio.models.generate_content(
                 model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
                 contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                ),
             ),
         )
     except Exception as exc:

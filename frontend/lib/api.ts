@@ -458,8 +458,7 @@ export const agentApi = {
 
   // Odontogram / Treatment Plans
   updateToothState: (clinicId: number, patientId: number, toothId: string, state: string) =>
-    postIdempotentJson(`/api/v1/treatments`, {
-        
+    postIdempotentJson(`/api/v1/treatments/`, {
         patient_id: patientId,
         diagnosis: `Tooth ${toothId}: ${state}`,
         procedure_name: `Intervention for ${state}`,

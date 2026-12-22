@@ -1,9 +1,13 @@
 """Enterprise SaaS multi-tenant isolation and compliance data models."""
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class TenantEnterprise(Base):
@@ -13,7 +17,7 @@ class TenantEnterprise(Base):
     name = Column(String(255), nullable=False, index=True)
     region = Column(String(100), nullable=False)
     compliance_framework = Column(String(100), nullable=False, default="HIPAA_DPDP")
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
 
     contracts = relationship(
         "EnterpriseContract",
@@ -37,8 +41,8 @@ class EnterpriseContract(Base):
     )
     contract_title = Column(String(255), nullable=False)
     sla_terms = Column(Text, nullable=True)
-    status = Column(String(50), nullable=False, default="Active")
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    status = Column(String(50), nullable=False, default="Active", index=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
 
     tenant = relationship("TenantEnterprise", back_populates="contracts")
 
