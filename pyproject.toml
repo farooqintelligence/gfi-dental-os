@@ -2,3 +2,6 @@
 # Test suites and opt-in manual smoke scripts legitimately use assert statements.
 "tests/*.py" = ["S101", "S105", "S603"]
 "scripts/manual/*.py" = ["S101"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

@@ -51,7 +51,7 @@ jobs:
         run: pip-audit -r requirements.txt
 
       - name: Run pytest suite (offline demo mode, egress disabled)
-        run: pytest -q tests
+        run: python -m pytest -q tests
 
   frontend:
     name: Frontend Lint, Typecheck & Build
