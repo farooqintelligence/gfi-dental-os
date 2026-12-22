@@ -9,7 +9,7 @@ if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 
 from sqlalchemy import inspect, text
-from app.app.database import engine, Base, SessionLocal
+from app.core.database import engine, Base, SessionLocal
 from app.models.enterprise_saas import TenantEnterprise, EnterpriseContract
 from app.api.v1.enterprise import evaluate_compliance_flags
 

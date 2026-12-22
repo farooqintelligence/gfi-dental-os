@@ -1,3 +1,4 @@
 [tool.ruff.lint.per-file-ignores]
-# Test suites legitimately use assert statements, synthetic test credentials, and isolated subprocess runners.
+# Test suites and opt-in manual smoke scripts legitimately use assert statements.
 "tests/*.py" = ["S101", "S105", "S603"]
+"scripts/manual/*.py" = ["S101"]

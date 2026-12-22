@@ -34,17 +34,28 @@
 | **Webhook Spoofing** | `hmac.compare_digest` on `X-Telephony-Webhook-Secret` + idempotency key + `TELEPHONY_WEBHOOK_AUTH_FAILED` logging | Single global secret with no timestamp/HMAC body signature or per-clinic secret | High (Phase 2) |
 | **Historical Git Exposure** | `gfi_dental.db`, `gfi_dental_v2.db`, `.continue/`, `GFI.code-workspace`, and `__pycache__/` removed from HEAD; `.gitignore` & `.dockerignore` hardened | Historical database credential & `.db` artifacts remain in Git history (`SECURITY.md`); credential rotation & history rewrite still pending owner action | **Critical (External)** |
 
-## 3. Cleanup & Deletion Candidates (Awaiting Approval — Nothing Deleted)
+## 3. Cleanup Status & Static Scan Notes
 
-| Candidate | Type / Size | Finding | Recommendation |
-|---|---|---|---|
-| `frontend/freellmapi/` | **Broken orphaned gitlink** | `git submodule status` reports: `fatal: no submodule mapping found in .gitmodules for path 'frontend/freellmapi'` | Remove orphaned gitlink index entry (`git rm --cached frontend/freellmapi`) after owner confirmation |
-| `app/app/` (`database.py`, `__init__.py`) | Legacy compatibility bridge | Zero internal imports found across `app/`; only `deploy_enterprise_saas.py` references it | Keep until `deploy_enterprise_saas.py` is updated or retired, then remove |
-| `app/database.py` | Legacy compatibility bridge | Zero internal imports found across `app/` | Safe deletion candidate after verifying external scripts |
-| `app/agents/staff/` | Empty package | Contains only `__init__.py` | Safe deletion candidate |
-| `app/api/v1/ai.py` | **Unmounted router** (3 routes) | Uses weaker `get_current_user` and unbounded query params into prompts; never mounted in `app/main.py` | Archive or delete to prevent accidental mounting |
-| `e2e_test.py`, `test_agent.py`, `test_api.py`, `test_ecah_mesh.py`, `test_enterprise_api.py`, `test_model_discovery.py`, `test_quick_models.py` | Root manual smoke scripts | Opt-in scripts outside `tests/` (not run by `pytest tests`) | Move into `scripts/smoke/` or delete obsolete model-discovery scripts |
-| `frontend/test_api.py` | Misplaced file | Exists in `frontend/` (not a JS/TS test) | Inspect & remove or relocate |
-| `frontend/public/file.svg`, `globe.svg`, `next.svg`, `vercel.svg`, `window.svg` | Starter assets (2.9 KB total) | Default Next.js boilerplate SVGs | Confirm unused via grep, then remove |
-| `frontend/public/LOGO.png` | Large image (**1,623,620 bytes / 1.62 MB**) | Unoptimized PNG served on dashboard/login | Compress/convert to WebP or resized PNG (~30–80 KB) for faster LCP |
-| Overlapping routers: `ecah.py` vs `ecah_engine.py`, `agents.py` vs `agent_swarm.py` | Architectural duplication | Two parallel ECAH implementations and two agent execution models (`llm.py` vs `agent_supervisor.py`) | Consolidate behind single versioned service boundary in Phase 2 (do **not** delete before migration) |
+### Completed Cleanup Batch (`upgrade/pitchbook-phase0-phase1`)
+| Candidate | Resolution | Notes |
+|---|---|---|
+| `frontend/freellmapi/` | **Removed** (`git rm --cached`) | Broken orphaned gitlink with no `.gitmodules` mapping |
+| `app/app/` (`database.py`, `__init__.py`) | **Removed** | Updated `deploy_enterprise_saas.py:12` to import `app.core.database` first |
+| `app/database.py` | **Removed** | Zero internal imports remaining |
+| `app/agents/staff/` | **Removed** | Empty package (`__init__.py` only) |
+| `frontend/public/{file,globe,next,vercel,window}.svg` | **Removed** | Unused Next.js starter assets |
+| `frontend/test_api.py` | **Removed** | Misplaced stale React dashboard TSX copy saved as `.py` |
+| `e2e_test.py`, `test_agent.py`, `test_api.py`, `test_ecah_mesh.py`, `test_enterprise_api.py`, `test_model_discovery.py`, `test_quick_models.py` | **Moved to `scripts/manual/`** | Opt-in manual smoke scripts; excluded from automated `pytest tests` |
+| `frontend/public/LOGO.png` | **Optimized (`1,623,620` -> `79,578` bytes)** | Resized to crisp `256x256` RGBA PNG (`-95.1%`) |
+
+### Intentionally Retained / Deferred Items
+| Candidate | Status | Reason |
+|---|---|---|
+| `app/api/v1/ai.py` | **Retained (unmounted)** | Still imported by `tests/test_phase1_security.py:56` (`get_ai_calls`, `get_ai_metrics`, `simulate_call`); refactor tests before deleting |
+| Overlapping routers: `ecah.py` vs `ecah_engine.py`, `agents.py` vs `agent_swarm.py` | **Retained for Phase 2** | Mounted endpoints intentionally preserved until Phase 2 service consolidation |
+
+### Bandit Low-Severity Baseline (`bandit -r app/ -l`)
+`bandit -r app/ -ll` reports **0 High / 0 Medium** issues across `7,579` LOC. The **3 Low** findings (down from 4 after renaming `ALLOWED_JWT_KIND` in `deps.py`) are all `B105` false positives on standard OAuth2/JWT literal claim values:
+1. `app/api/v1/auth.py:302` — `"token_type": "bearer"` (OAuth2 login response field)
+2. `app/api/v1/auth.py:379` — `"token_type": "bearer"` (OAuth2 refresh response field)
+3. `app/core/security.py:122` — `"token_type": "refresh"` (JWT claim discriminator)
