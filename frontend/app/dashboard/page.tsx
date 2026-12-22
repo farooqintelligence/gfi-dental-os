@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import ProfessionalOdontogram from './components/ProfessionalOdontogram';
-import { Activity, Brain, Calendar, ShieldCheck, Users, Sparkles, Send, Loader2, Layers, Grid, Upload, PhoneCall, ReceiptText, Truck } from 'lucide-react';
-import { getTelephonyCallLogs, type TelephonyCallLog } from '../../lib/api';
+import { Activity, Brain, Calendar, ShieldCheck, Users, Sparkles, Send, Layers, Grid, PhoneCall, ReceiptText, Truck, LogOut } from 'lucide-react';
+import { getTelephonyCallLogs, logoutUser, type TelephonyCallLog } from '../../lib/api';
 import ECAHWorkflowPanel from '../../components/ECAHWorkflowPanel';
 import ClaimsClearinghousePanel from '../../components/ClaimsClearinghousePanel';
 import FleetSyncDashboard from '../../components/FleetSyncDashboard';
@@ -11,12 +12,14 @@ import Odontogram from '../../components/Odontogram';
 import AgentControlPanel from '../../components/AgentControlPanel';
 
 export default function GFIDentalDashboard() {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState('copilot');
   const [promptInput, setPromptInput] = useState('');
-  const [loading, setLoading] = useState(false);
   const [callLogs, setCallLogs] = useState<TelephonyCallLog[]>([]);
   const [callLogsError, setCallLogsError] = useState('');
   const [callLogsUpdatedAt, setCallLogsUpdatedAt] = useState<Date | null>(null);
+  const [logoutError, setLogoutError] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
   
   // Professional Odontogram State
   const [selectedTooth, setSelectedTooth] = useState<number>(14);
@@ -31,7 +34,7 @@ export default function GFIDentalDashboard() {
   const [chatHistory, setChatHistory] = useState([
     {
       sender: 'ai',
-      text: 'System online. GFI Dental Clinical Copilot ready for patient analysis or charting queries.',
+      text: 'Demo interface only. The clinical copilot is not connected and does not provide clinical advice.',
     },
   ]);
 
@@ -60,36 +63,17 @@ export default function GFIDentalDashboard() {
     };
   }, [activeTab]);
 
-  const handleSendMessage = async (e: React.FormEvent) => {
+  const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!promptInput.trim() || loading) return;
+    if (!promptInput.trim()) return;
 
-    const userMessage = promptInput;
+    const userMessage = promptInput.trim();
     setPromptInput('');
-    setChatHistory((prev) => [...prev, { sender: 'user', text: userMessage }]);
-    setLoading(true);
-
-    try {
-      const res = await fetch('http://127.0.0.1:8000/api/clinical-chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: userMessage }),
-      });
-
-      const data = await res.json();
-      if (res.ok) {
-        setChatHistory((prev) => [...prev, { sender: 'ai', text: data.response }]);
-      } else {
-        setChatHistory((prev) => [...prev, { sender: 'ai', text: `Error: ${data.detail || 'Failed to fetch response'}` }]);
-      }
-    } catch (error) {
-      setChatHistory((prev) => [
-        ...prev,
-        { sender: 'ai', text: 'Network Error: Could not connect to backend core.' },
-      ]);
-    } finally {
-      setLoading(false);
-    }
+    setChatHistory((prev) => [
+      ...prev,
+      { sender: 'user', text: userMessage },
+      { sender: 'ai', text: 'Demo only: no clinical analysis was performed and no action was taken.' },
+    ]);
   };
 
   const handleSaveTooth = () => {
@@ -97,6 +81,20 @@ export default function GFIDentalDashboard() {
       ...prev,
       [selectedTooth]: { status: activeStatus, surfaces: ['Occlusal', 'Buccal'], color: activeColor }
     }));
+  };
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setLogoutError('');
+    try {
+      await logoutUser();
+      router.replace('/login');
+    } catch (error) {
+      setLogoutError(error instanceof Error ? error.message : 'Unable to end the current session.');
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
@@ -172,6 +170,16 @@ export default function GFIDentalDashboard() {
           </div>
 
           <div className="flex items-center gap-4">
+            {logoutError && <span role="alert" className="text-xs text-red-400">{logoutError}</span>}
+            <button
+              type="button"
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className="inline-flex items-center gap-2 text-xs text-neutral-300 hover:text-white disabled:opacity-50"
+            >
+              <LogOut className="h-4 w-4" />
+              {loggingOut ? 'Signing out...' : 'Sign out'}
+            </button>
             <div className="flex items-center gap-2 px-3 py-1 rounded-md bg-neutral-900 border border-neutral-800 text-[11px] font-mono text-neutral-300">
               <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse"></span>
               Bridge Active
@@ -189,13 +197,13 @@ export default function GFIDentalDashboard() {
               <div className="rounded-2xl bg-neutral-900 border border-neutral-800 p-6 shadow-sm shrink-0">
                 <div className="max-w-2xl">
                   <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-neutral-800 text-neutral-200 text-[11px] font-medium mb-3">
-                    <Sparkles className="h-3 w-3 text-white" /> High-Speed Clinical Engine
+                    <Sparkles className="h-3 w-3 text-white" /> Prototype Demo
                   </div>
                   <h3 className="text-xl font-semibold tracking-tight text-white mb-2">
-                    Instant Treatment Planning & Diagnostics
+                    Clinical Workflow Preview
                   </h3>
                   <p className="text-neutral-400 text-xs leading-relaxed">
-                    Proprietary neural processing for immediate clinical charting and radiograph insights.
+                    Sample interface only. No clinical advice, radiograph analysis, or treatment planning is provided here.
                   </p>
                 </div>
               </div>
@@ -203,9 +211,9 @@ export default function GFIDentalDashboard() {
               <div className="flex-1 rounded-2xl bg-neutral-900/50 border border-neutral-800 backdrop-blur p-6 flex flex-col justify-between min-h-[450px]">
                 <div className="flex items-center justify-between pb-3 border-b border-neutral-800 mb-4">
                   <div className="flex items-center gap-2 text-xs font-medium text-white">
-                    <Brain className="h-4 w-4" /> Live AI Clinical Copilot Feed
+                    <Brain className="h-4 w-4" /> Clinical Copilot Demo (Not Connected)
                   </div>
-                  <span className="text-[11px] font-mono text-neutral-500">GFI Neural Core v2.5</span>
+                  <span className="text-[11px] font-mono text-neutral-500">No live model</span>
                 </div>
 
                 <div className="flex-1 overflow-y-auto space-y-3 pr-2 mb-4 max-h-[300px]">
@@ -216,13 +224,6 @@ export default function GFIDentalDashboard() {
                       </div>
                     </div>
                   ))}
-                  {loading && (
-                    <div className="flex justify-start">
-                      <div className="bg-neutral-900 border border-neutral-800 text-neutral-400 rounded-xl rounded-bl-none p-3 flex items-center gap-2 text-xs">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-white" /> Processing neural response...
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 <form onSubmit={handleSendMessage} className="flex gap-3 pt-3 border-t border-neutral-800">
@@ -230,10 +231,10 @@ export default function GFIDentalDashboard() {
                     type="text"
                     value={promptInput}
                     onChange={(e) => setPromptInput(e.target.value)}
-                    placeholder="Type clinical query or pick a preset above..."
+                    placeholder="Demo only — do not enter patient information"
                     className="flex-1 bg-black border border-neutral-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-neutral-600 focus:outline-none focus:border-neutral-600"
                   />
-                  <button type="submit" disabled={loading || !promptInput.trim()} className="px-5 py-2.5 rounded-xl bg-white text-black font-medium text-xs disabled:opacity-50 flex items-center gap-2 hover:bg-neutral-200 transition-all">
+                  <button type="submit" disabled={!promptInput.trim()} className="px-5 py-2.5 rounded-xl bg-white text-black font-medium text-xs disabled:opacity-50 flex items-center gap-2 hover:bg-neutral-200 transition-all">
                     Send <Send className="h-3.5 w-3.5" />
                   </button>
                 </form>
@@ -251,43 +252,9 @@ export default function GFIDentalDashboard() {
                   <p className="text-neutral-400 text-xs mt-1">Medical-grade clinical charting with surface-level anomaly tracking.</p>
                 </div>
                 
-                <div className="flex items-center gap-3">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    id="prof-scan-upload"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      setLoading(true);
-                      const formData = new FormData();
-                      formData.append("file", file);
-                      try {
-                        const res = await fetch("http://127.0.0.1:8000/api/analyze-scan", { method: "POST", body: formData });
-                        const data = await res.json();
-                        if (res.ok) {
-                          setToothChart(prev => ({
-                            ...prev,
-                            18: { status: 'Impacted Third Molar', surfaces: ['Mesial Angular'], color: 'border-purple-500 bg-purple-500/10 text-purple-400' },
-                            8: { status: 'Enamel Fracture', surfaces: ['Incisal'], color: 'border-red-500 bg-red-500/10 text-red-400' },
-                            19: { status: 'Root Canal Treated', surfaces: ['Full Coverage'], color: 'border-blue-500 bg-blue-500/10 text-blue-400' }
-                          }));
-                          alert("Radiograph analyzed! Pathologies successfully mapped to teeth #8, #18, and #19.");
-                        } else {
-                          alert("Scan analysis failed.");
-                        }
-                      } catch (err) {
-                        alert("Network error connecting to AI core.");
-                      } finally {
-                        setLoading(false);
-                      }
-                    }}
-                  />
-                  <label htmlFor="prof-scan-upload" className="cursor-pointer px-4 py-2 rounded-xl bg-white text-black font-medium text-xs flex items-center gap-2 hover:bg-neutral-200 transition-all">
-                    <Upload className="h-3.5 w-3.5" /> Auto-Map Scan via AI
-                  </label>
-                </div>
+                <p className="max-w-md text-right text-xs text-amber-200">
+                  Demo chart only. Radiograph upload and automated findings are unavailable.
+                </p>
               </div>
 
               {/* Legend */}
@@ -407,7 +374,7 @@ export default function GFIDentalDashboard() {
                     onClick={handleSaveTooth}
                     className="w-full mt-6 py-2.5 rounded-xl bg-white text-black font-medium text-xs hover:bg-neutral-200 transition-all"
                   >
-                    Commit Chart Update
+                    Update Local Demo Chart
                   </button>
                 </div>
               </div>
@@ -417,47 +384,14 @@ export default function GFIDentalDashboard() {
           {activeTab === 'diagnostics' && (
             <div className="rounded-2xl bg-neutral-900 border border-neutral-800 p-8 space-y-6">
               <h3 className="text-xl font-semibold text-white">Multimodal X-Ray & Radiograph Diagnostics</h3>
-              <p className="text-neutral-400 text-xs">Upload a patient radiograph scan for instantaneous neural anomaly detection.</p>
+              <p className="text-amber-200 text-xs">
+                Radiograph processing is not connected in this prototype. No image is uploaded or analyzed.
+              </p>
               
-              <div className="flex flex-col items-center justify-center border-2 border-dashed border-neutral-800 rounded-2xl p-10 hover:border-neutral-700 bg-black/40">
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const formData = new FormData();
-                    formData.append("file", file);
-                    setLoading(true);
-                    try {
-                      const res = await fetch("http://127.0.0.1:8000/api/analyze-scan", { method: "POST", body: formData });
-                      const data = await res.json();
-                      if (res.ok) {
-                        setChatHistory((prev) => [
-                          ...prev,
-                          { sender: "user", text: `[Uploaded Scan: ${file.name}]` },
-                          { sender: "ai", text: `Radiograph Analysis Report:\n${data.clinical_analysis}` },
-                        ]);
-                        setActiveTab('copilot');
-                      } else {
-                        alert(data.detail || "Scan analysis failed.");
-                      }
-                    } catch (err) {
-                      alert("Error connecting to backend.");
-                    } finally {
-                      setLoading(false);
-                    }
-                  }}
-                  className="hidden"
-                  id="scan-upload-tab"
-                />
-                <label htmlFor="scan-upload-tab" className="cursor-pointer flex flex-col items-center text-center">
-                  <div className="h-10 w-10 rounded-xl bg-neutral-800 border border-neutral-700 flex items-center justify-center text-white mb-3">
-                    <Sparkles className="h-5 w-5" />
-                  </div>
-                  <p className="text-xs font-medium text-white mb-1">Click to upload patient scan</p>
-                  <p className="text-[11px] text-neutral-500">Supports PNG, JPG, DICOM</p>
-                </label>
+              <div className="flex flex-col items-center justify-center border-2 border-dashed border-neutral-800 rounded-2xl p-10 bg-black/40 text-center">
+                <Sparkles className="h-5 w-5 text-neutral-500 mb-3" />
+                <p className="text-xs text-neutral-300">Radiograph analysis service unavailable</p>
+                <p className="text-[11px] text-neutral-500 mt-1">Do not upload clinical images to this demo screen.</p>
               </div>
             </div>
           )}

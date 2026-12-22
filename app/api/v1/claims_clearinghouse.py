@@ -106,7 +106,11 @@ async def audit_and_submit_claim(
         )
     except GeminiServiceError as exc:
         mark_idempotency_failed(db, idempotency_record)
-        logger.exception("Claims audit failed for clinic %s", current_user.clinic_id)
+        logger.warning(
+            "Claims audit failed for clinic %s (%s)",
+            current_user.clinic_id,
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Claims audit service is temporarily unavailable",
@@ -125,7 +129,11 @@ async def audit_and_submit_claim(
     except SQLAlchemyError as exc:
         db.rollback()
         mark_idempotency_failed(db, idempotency_record)
-        logger.exception("Failed to persist claims audit for clinic %s", current_user.clinic_id)
+        logger.error(
+            "Failed to persist claims audit for clinic %s (exception_type=%s)",
+            current_user.clinic_id,
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to save claims audit result",

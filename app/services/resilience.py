@@ -74,7 +74,11 @@ async def call_gemini_resilient(
                     if failures >= 5:
                         await redis_client.set(circuit_key, "open", ex=30)
                 except Exception as breaker_exc:
-                    logger.exception("Unable to record Gemini breaker state for clinic %s", clinic_id)
+                    logger.error(
+                        "Unable to record Gemini breaker state for clinic %s (exception_type=%s)",
+                        clinic_id,
+                        type(breaker_exc).__name__,
+                    )
                     raise GeminiServiceError("Gemini circuit-breaker state is unavailable") from breaker_exc
 
                 retryable = _transient_error(exc) and attempt + 1 < attempts
@@ -87,5 +91,8 @@ async def call_gemini_resilient(
     finally:
         try:
             await redis_client.aclose()
-        except Exception:
-            logger.exception("Failed to close Redis circuit-breaker client")
+        except Exception as exc:
+            logger.error(
+                "Failed to close Redis circuit-breaker client (exception_type=%s)",
+                type(exc).__name__,
+            )

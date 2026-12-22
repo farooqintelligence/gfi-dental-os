@@ -38,7 +38,7 @@ class ECAHWorkflowRequest(BaseModel):
 
 class ECAHAgentResult(BaseModel):
     agent_type: Literal["emergency", "consult", "audit", "handover"]
-    status: Literal["completed", "timeout", "error"]
+    status: Literal["completed", "timeout", "error", "simulated"]
     execution_time_ms: int = Field(ge=0)
     output: dict[str, object] | None
     error: str | None
@@ -47,7 +47,7 @@ class ECAHAgentResult(BaseModel):
 class ECAHWorkflowResponse(BaseModel):
     clinic_id: int
     operation_type: Literal["ECAH_FULL_SWEEP"]
-    status: Literal["completed", "partial"]
+    status: Literal["completed", "partial", "simulated"]
     execution_time_ms: int = Field(ge=0)
     agents: list[ECAHAgentResult]
 
@@ -104,7 +104,7 @@ async def execute_workflow(
         agent_results, total_execution_ms = await execute_ecah_agents(clinic.id, context)
     except GeminiServiceError as exc:
         mark_idempotency_failed(db, idempotency_record)
-        logger.exception("ECAH engine could not start for clinic %s", clinic.id)
+        logger.warning("ECAH engine could not start for clinic %s (%s)", clinic.id, type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="ECAH Gemini service is unavailable",
@@ -133,13 +133,22 @@ async def execute_workflow(
     except SQLAlchemyError as exc:
         db.rollback()
         mark_idempotency_failed(db, idempotency_record)
-        logger.exception("Failed to save ECAH audit rows for clinic %s", clinic.id)
+        logger.error(
+            "Failed to save ECAH audit rows for clinic %s (exception_type=%s)",
+            clinic.id,
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to persist ECAH audit results",
         ) from exc
 
-    status_value = "completed" if all(agent["status"] == "completed" for agent in agent_results) else "partial"
+    if all(agent["status"] == "simulated" for agent in agent_results):
+        status_value = "simulated"
+    elif all(agent["status"] == "completed" for agent in agent_results):
+        status_value = "completed"
+    else:
+        status_value = "partial"
     return ECAHWorkflowResponse(
         clinic_id=clinic.id,
         operation_type=request.operation_type,

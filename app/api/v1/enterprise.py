@@ -3,12 +3,12 @@
 Enforces multi-tenant isolation, regional compliance verification (HIPAA / DPDP),
 and enterprise contract tracking.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.app.database import get_db
+from app.core.database import get_db
 from app.models.enterprise_saas import TenantEnterprise, EnterpriseContract
 from app.schemas.enterprise_saas import (
     TenantEnterpriseCreate,
@@ -17,6 +17,8 @@ from app.schemas.enterprise_saas import (
     EnterpriseContractResponse,
     RegionalComplianceFlags,
 )
+from app.api.v1.deps import verify_active_clinic_user
+from app.models.models import User
 
 router = APIRouter(
     prefix="/api/v1/enterprise",
@@ -25,47 +27,30 @@ router = APIRouter(
 
 
 def evaluate_compliance_flags(region: str, framework: str) -> RegionalComplianceFlags:
-    """Evaluate regional compliance flags and security controls based on tenant region and framework."""
-    reg_upper = region.strip().upper()
-    framework_upper = framework.strip().upper()
-
-    is_us = any(k in reg_upper for k in ["US", "USA", "UNITED STATES", "NORTH AMERICA"])
-    is_india = any(k in reg_upper for k in ["IN", "IND", "INDIA", "BHARAT"])
-    is_eu = any(k in reg_upper for k in ["EU", "EUROPE", "UK", "GERMANY", "FRANCE"])
-
-    hipaa_covered = is_us or "HIPAA" in framework_upper
-    dpdp_fiduciary = is_india or "DPDP" in framework_upper
-
-    if is_us:
-        jurisdiction = "US-East-1 (HIPAA Compliant AWS/Supabase Isolated Cluster)"
-    elif is_india:
-        jurisdiction = "IN-Central-1 (MeitY Empanelled DPDP Resident Cluster)"
-    elif is_eu:
-        jurisdiction = "EU-Central-1 (Frankfurt GDPR Compliant Cluster)"
-    else:
-        jurisdiction = f"{region} (Multi-Jurisdictional Enterprise Cluster)"
-
-    if hipaa_covered and dpdp_fiduciary:
-        compliance_status = "CERTIFIED_HIPAA_AND_DPDP_READY"
-    elif hipaa_covered:
-        compliance_status = "CERTIFIED_HIPAA_COMPLIANT"
-    elif dpdp_fiduciary:
-        compliance_status = "CERTIFIED_DPDP_COMPLIANT"
-    else:
-        compliance_status = "STANDARD_ENTERPRISE_SECURE"
-
+    """Return unassessed fields; region and framework alone cannot establish compliance."""
     return RegionalComplianceFlags(
         framework=framework,
-        hipaa_covered_entity=hipaa_covered,
-        dpdp_digital_data_fiduciary=dpdp_fiduciary,
-        data_residency_jurisdiction=jurisdiction,
-        encryption_at_rest=True,
-        encryption_in_transit=True,
-        audit_logging_enforced=True,
-        baa_executed=hipaa_covered,
-        compliance_status=compliance_status,
-        verified_at=datetime.utcnow(),
+        hipaa_covered_entity=None,
+        dpdp_digital_data_fiduciary=None,
+        data_residency_jurisdiction=f"Unverified region: {region.strip()}",
+        encryption_at_rest=None,
+        encryption_in_transit=None,
+        audit_logging_enforced=None,
+        baa_executed=None,
+        compliance_status="NOT_ASSESSED",
+        assessed_at=datetime.now(timezone.utc),
     )
+
+
+def require_enterprise_admin(
+    current_user: User = Depends(verify_active_clinic_user),
+) -> User:
+    if current_user.role != "SUPER_ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super-admin access is required for enterprise tenant records.",
+        )
+    return current_user
 
 
 @router.post(
@@ -78,6 +63,7 @@ def evaluate_compliance_flags(region: str, framework: str) -> RegionalCompliance
 def register_tenant(
     tenant_in: TenantEnterpriseCreate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_enterprise_admin),
 ):
     # Check if a tenant with the same name already exists
     existing = db.query(TenantEnterprise).filter(TenantEnterprise.name == tenant_in.name).first()
@@ -135,9 +121,10 @@ def register_tenant(
     description="Lists all registered enterprise DSO tenants with their active contracts and compliance postures.",
 )
 def list_tenants(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=100),
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_enterprise_admin),
 ):
     tenants = db.query(TenantEnterprise).offset(skip).limit(limit).all()
     results = []
@@ -165,6 +152,7 @@ def list_tenants(
 def get_tenant(
     tenant_id: int,
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_enterprise_admin),
 ):
     tenant_obj = db.query(TenantEnterprise).filter(TenantEnterprise.id == tenant_id).first()
     if not tenant_obj:
@@ -195,6 +183,7 @@ def add_contract(
     tenant_id: int,
     contract_in: EnterpriseContractCreate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_enterprise_admin),
 ):
     tenant_obj = db.query(TenantEnterprise).filter(TenantEnterprise.id == tenant_id).first()
     if not tenant_obj:

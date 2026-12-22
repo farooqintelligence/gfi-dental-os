@@ -1,6 +1,4 @@
 import logging
-import traceback
-from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List
@@ -10,6 +8,7 @@ from app.core.database import get_db
 from app.models.models import TreatmentPlan, Patient, User
 from app.schemas.schemas import TreatmentPlanCreate, TreatmentPlanResponse
 from app.services.idempotency import mark_idempotency_complete, mark_idempotency_failed, request_digest, reserve_idempotency
+from app.services.audit_log import record_audit_event
 
 logger = logging.getLogger("gfi.treatments")
 
@@ -46,6 +45,14 @@ def create_treatment_plan(
         db.add(db_plan)
         try:
             db.flush()
+            record_audit_event(
+                db,
+                actor_id=current_user.id,
+                clinic_id=current_user.clinic_id,
+                action="treatment_plan.created",
+                entity_type="treatment_plan",
+                entity_id=db_plan.id,
+            )
             mark_idempotency_complete(reservation)
             db.commit()
             db.refresh(db_plan)
@@ -58,14 +65,12 @@ def create_treatment_plan(
         
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error("Failed to create treatment plan: %s", e, exc_info=True)
+    except Exception as exc:
+        logger.error(
+            "Failed to create treatment plan (exception_type=%s)",
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=500,
-            detail={
-                "status": "Error",
-                "message": "Failed to create treatment plan",
-                "error": str(e),
-                "timestamp": datetime.now(timezone.utc).isoformat()
-            }
+            detail="Failed to create treatment plan",
         )

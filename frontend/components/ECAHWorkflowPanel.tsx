@@ -77,10 +77,10 @@ export default function ECAHWorkflowPanel() {
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-neutral-800 pb-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-mono uppercase text-cyan-300">
-            <Sparkles className="h-4 w-4" /> ECAH Neural Mesh
+            <Sparkles className="h-4 w-4" /> ECAH Workflow
           </div>
           <h2 className="mt-2 text-lg font-semibold text-white">Emergency · Consult · Audit · Handover</h2>
-          <p className="mt-1 text-xs text-neutral-400">Four independent agents run concurrently. Outputs require clinician review.</p>
+          <p className="mt-1 text-xs text-neutral-400">Agent outputs are advisory and require clinician review.</p>
         </div>
         {result && (
           <span className="font-mono text-xs text-neutral-400">
@@ -166,9 +166,16 @@ export default function ECAHWorkflowPanel() {
       {error && <p role="alert" className="border border-red-900 bg-red-950/30 p-4 text-sm text-red-200">{error}</p>}
 
       {result && (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {result.agents.map((agent) => <AgentCard key={agent.agent_type} agent={agent} />)}
-        </div>
+        <>
+          {result.status === 'simulated' && (
+            <p role="status" className="border border-amber-800 bg-amber-950/30 p-4 text-sm text-amber-100">
+              Local demo simulation only. No AI model was called and no clinical assessment was performed.
+            </p>
+          )}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            {result.agents.map((agent) => <AgentCard key={agent.agent_type} agent={agent} />)}
+          </div>
+        </>
       )}
     </section>
   );

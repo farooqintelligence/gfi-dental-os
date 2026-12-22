@@ -1,47 +1,47 @@
-import requests
-import json
-import time
+"""Opt-in local smoke test for mutating agent APIs; never run as part of pytest."""
 
-BASE_URL = "http://127.0.0.1:8000/api/v1"
-HEADERS = {
-    "Content-Type": "application/json",
-    "X-Admin-Bypass-Key": "GFI_MASTER_ADMIN_BYPASS_2026_SECURE_KEY"
-}
+import os
 
-def print_result(agent_name, res):
-    if res.status_code in [200, 201]:
-        print(f"[PASS] {agent_name} PASSED: {res.status_code}")
-        print(json.dumps(res.json(), indent=2))
-    else:
-        print(f"[FAIL] {agent_name} FAILED: {res.status_code}")
-        print(res.text)
-    print("-" * 50)
 
-print("Starting GFI Dental OS Full System Audit...")
-time.sleep(1)
+def run_agent_api_smoke_test() -> None:
+    if os.environ.get("GFI_RUN_MUTATING_SMOKE_TESTS") != "1":
+        raise SystemExit("Set GFI_RUN_MUTATING_SMOKE_TESTS=1 to opt in.")
+    if os.environ.get("APP_ENV", "development").lower() in {"production", "prod"}:
+        raise SystemExit("Mutating smoke tests are disabled in production.")
 
-# Test 1: Clinical Audit Guardrail
-print("\n1. Testing Clinical Audit Guardrail (Risk Moat)...")
-res = requests.post(f"{BASE_URL}/clinical/audit-tooth", headers=HEADERS, json={
-    "patient_id": 1,
-    "tooth_number": 18,
-    "proposed_condition": "Root Canal + Antibiotic Prescription"
-})
-print_result("Clinical Audit Guardrail", res)
+    token = os.environ.get("GFI_TEST_ACCESS_TOKEN")
+    if not token:
+        raise SystemExit("GFI_TEST_ACCESS_TOKEN is required.")
 
-# Test 2: Insurance Pre-Auth
-print("\n2. Testing Insurance Pre-Auth Agent (Revenue Moat)...")
-res = requests.post(f"{BASE_URL}/agents/insurance/process/1/1", headers=HEADERS)
-print_result("Insurance Pre-Auth", res)
+    import requests
 
-# Test 3: Patient Retention
-print("\n3. Testing Patient Retention Agent (LTV Moat)...")
-res = requests.post(f"{BASE_URL}/agents/retention/scan/1", headers=HEADERS)
-print_result("Patient Retention", res)
+    base_url = os.environ.get("GFI_TEST_API_URL", "http://127.0.0.1:8000/api/v1")
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {token}",
+    }
+    requests_to_run = [
+        ("Clinical audit", "POST", "/clinical/audit-tooth", {
+            "patient_id": 1,
+            "tooth_number": 18,
+            "proposed_condition": "Root Canal",
+        }),
+        ("Insurance pre-auth", "POST", "/agents/insurance/process/1/1", None),
+        ("Retention scan", "POST", "/agents/retention/scan/1", None),
+        ("Inventory monitor", "POST", "/agents/inventory/monitor/1", None),
+    ]
 
-# Test 4: Supply Auto-Pilot
-print("\n4. Testing Supply Auto-Pilot Agent (Cost Moat)...")
-res = requests.post(f"{BASE_URL}/agents/inventory/monitor/1", headers=HEADERS)
-print_result("Supply Auto-Pilot", res)
+    for label, method, path, payload in requests_to_run:
+        response = requests.request(
+            method,
+            f"{base_url}{path}",
+            headers=headers,
+            json=payload,
+            timeout=15,
+        )
+        print(f"{label}: HTTP {response.status_code}")
+        response.raise_for_status()
 
-print("\nAudit Complete! All Monopoly Agents are operational.")
+
+if __name__ == "__main__":
+    run_agent_api_smoke_test()

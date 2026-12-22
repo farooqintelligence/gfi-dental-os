@@ -1,29 +1,22 @@
+"""Opt-in live model discovery; this script makes external API calls."""
+
 import os
-from google import genai
-from dotenv import load_dotenv
 
-load_dotenv()
-client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
-print("Querying available models for this API key...")
-try:
-    for m in client.models.list():
-        if "gemini" in m.name.lower():
-            print(f" - {m.name} (display: {getattr(m, 'display_name', '')})")
-except Exception as e:
-    print(f"List models error: {e}")
+def run_model_discovery() -> None:
+    if os.environ.get("GFI_RUN_LIVE_MODEL_SMOKE_TESTS") != "1":
+        raise SystemExit("Set GFI_RUN_LIVE_MODEL_SMOKE_TESTS=1 to opt in.")
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        raise SystemExit("GEMINI_API_KEY is required.")
 
-# Test with gemini-3.8-flash or gemini-2.0-flash / gemini-1.5-flash
-candidates = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
-for model_name in candidates:
-    print(f"\nTesting candidate model '{model_name}'...")
-    try:
-        response = client.models.generate_content(
-            model=model_name,
-            contents="Verify GFI Dental OS enterprise agent connection."
-        )
-        print(f"[SUCCESS] Model '{model_name}' responded:\n{response.text}\n")
-        break
-    except Exception as exc:
-        print(f"[FAIL] {model_name}: {exc}")
+    from google import genai
 
+    client = genai.Client(api_key=api_key)
+    for model in client.models.list():
+        if "gemini" in model.name.lower():
+            print(model.name)
+
+
+if __name__ == "__main__":
+    run_model_discovery()

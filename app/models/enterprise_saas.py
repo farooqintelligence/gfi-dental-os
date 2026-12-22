@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text
 from sqlalchemy.orm import relationship
 
-from app.app.database import Base
+from app.core.database import Base
 
 
 class TenantEnterprise(Base):

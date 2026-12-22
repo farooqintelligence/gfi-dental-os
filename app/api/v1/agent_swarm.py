@@ -98,7 +98,7 @@ async def execute_comprehensive_case(
         supervisor, context_store = create_supervisor()
     except AgentSupervisorError as exc:
         mark_idempotency_failed(db, idempotency_record)
-        logger.error("Swarm is unavailable for clinic %s: %s", clinic.id, exc)
+        logger.error("Swarm is unavailable for clinic %s (%s)", clinic.id, type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Swarm service is not configured",
@@ -112,7 +112,7 @@ async def execute_comprehensive_case(
         )
     except Exception as exc:
         mark_idempotency_failed(db, idempotency_record)
-        logger.exception("Swarm execution failed for clinic %s", clinic.id)
+        logger.warning("Swarm execution failed for clinic %s (%s)", clinic.id, type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Swarm execution is temporarily unavailable",
@@ -120,8 +120,12 @@ async def execute_comprehensive_case(
     finally:
         try:
             await context_store.close()
-        except Exception:
-            logger.exception("Failed to close Redis connection for execution %s", execution_id)
+        except Exception as exc:
+            logger.error(
+                "Failed to close Redis connection for execution %s (exception_type=%s)",
+                execution_id,
+                type(exc).__name__,
+            )
 
     trace_rows = [
         AgentExecutionTraceLog(
@@ -142,7 +146,11 @@ async def execute_comprehensive_case(
     except SQLAlchemyError as exc:
         db.rollback()
         mark_idempotency_failed(db, idempotency_record)
-        logger.exception("Failed to persist swarm traces for clinic %s", clinic.id)
+        logger.error(
+            "Failed to persist swarm traces for clinic %s (exception_type=%s)",
+            clinic.id,
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to persist swarm execution trace",

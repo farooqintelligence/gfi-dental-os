@@ -1,9 +1,11 @@
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import InvalidTokenError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.config import demo_mode_enabled
 from app.core.security import SECRET_KEY, ALGORITHM
 from app.models.models import Clinic, User, VerificationStatus
 from app.schemas.schemas import TokenData
@@ -11,38 +13,12 @@ from app.services.security_audit import record_security_event
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
-def get_current_user(request: Request, token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
-    import os
-    
-    # Master Admin Bypass Logic
-    bypass_key = os.environ.get("GFI_MASTER_ADMIN_BYPASS_KEY", "GFI_MASTER_ADMIN_BYPASS_2026_SECURE_KEY")
-    req_bypass_key = request.headers.get("X-Admin-Bypass-Key")
-    
-    # Check if the token passed is actually the bypass token
-    if token == "BYPASS_TOKEN_ACTIVE" or req_bypass_key == bypass_key:
-        # Create or fetch a mock super-admin user
-        admin = db.query(User).filter(User.email == "master_admin@gfi.dental").first()
-        if not admin:
-            clinic = db.query(Clinic).first()
-            if not clinic:
-                clinic = Clinic(name="GFI Master Clinic", verification_status="VERIFIED")
-                db.add(clinic)
-                db.commit()
-                db.refresh(clinic)
-                
-            admin = User(
-                email="master_admin@gfi.dental", 
-                full_name="Master Admin", 
-                hashed_password="mock", 
-                role="CLINIC_ADMIN", 
-                clinic_id=clinic.id, 
-                verification_status="VERIFIED"
-            )
-            db.add(admin)
-            db.commit()
-            db.refresh(admin)
-        return admin
+CLINIC_ADMIN_ROLES = frozenset({"SUPER_ADMIN", "TENANT_ADMIN", "CLINIC_ADMIN"})
+CLINICAL_WRITE_ROLES = CLINIC_ADMIN_ROLES | {"DENTIST"}
+APPOINTMENT_WRITE_ROLES = CLINICAL_WRITE_ROLES | {"STAFF"}
 
+
+def get_current_user(request: Request, token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
@@ -59,7 +35,7 @@ def get_current_user(request: Request, token: str = Depends(oauth2_scheme), db: 
         if email is None or clinic_id is None:
             raise credentials_exception
         token_data = TokenData(email=email, role=role, clinic_id=clinic_id)
-    except JWTError:
+    except InvalidTokenError:
         raise credentials_exception
     
     user = (
@@ -77,6 +53,7 @@ def get_current_user(request: Request, token: str = Depends(oauth2_scheme), db: 
         raise credentials_exception
     return user
 
+
 def require_role(allowed_roles: list[str]):
     def role_dependency(current_user: User = Depends(get_current_user)):
         if current_user.role not in allowed_roles:
@@ -88,15 +65,25 @@ def require_role(allowed_roles: list[str]):
     return role_dependency
 
 
-def verify_active_dentist(
+def verify_active_clinic_user(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> User:
     clinic = db.query(Clinic).filter(Clinic.id == current_user.clinic_id).first()
-    allowed_roles = {"DENTIST", "CLINIC_ADMIN"}
+    allowed_roles = {
+        "SUPER_ADMIN",
+        "TENANT_ADMIN",
+        "CLINIC_ADMIN",
+        "DENTIST",
+        "STAFF",
+        "READ_ONLY_DEMO",
+    }
+    role_is_allowed = current_user.role in allowed_roles
+    demo_role_enabled = current_user.role != "READ_ONLY_DEMO" or demo_mode_enabled()
     if (
-        current_user.role not in allowed_roles
+        not role_is_allowed
+        or not demo_role_enabled
         or current_user.verification_status != VerificationStatus.VERIFIED
         or clinic is None
         or clinic.verification_status != VerificationStatus.VERIFIED
@@ -105,6 +92,40 @@ def verify_active_dentist(
         record_security_event(db, request, "UNVERIFIED_OR_UNAUTHORIZED_ACCESS", current_user)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account Pending Dental Council Verification. Unauthorized access is restricted.",
+            detail="Verified active clinic membership is required.",
+        )
+    return current_user
+
+
+def verify_active_dentist(
+    request: Request,
+    current_user: User = Depends(verify_active_clinic_user),
+) -> User:
+    if current_user.role not in CLINICAL_WRITE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This operation requires a clinical or clinic administrator role.",
+        )
+    return current_user
+
+
+def verify_active_appointment_writer(
+    current_user: User = Depends(verify_active_clinic_user),
+) -> User:
+    if current_user.role not in APPOINTMENT_WRITE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This operation requires an authorized appointment role.",
+        )
+    return current_user
+
+
+def verify_active_clinic_admin(
+    current_user: User = Depends(verify_active_clinic_user),
+) -> User:
+    if current_user.role not in CLINIC_ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This operation requires a clinic administrator role.",
         )
     return current_user

@@ -1,7 +1,11 @@
 {
-  "dependencies": {
-    "@supabase/server": "^1.9.2",
-    "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "^2.117.3"
+  "scripts": {
+    "quickstart": "node scripts/quickstart.js",
+    "dev": "node scripts/dev.js",
+    "seed": "node scripts/seed-demo.js",
+    "lint": "npm run lint --prefix frontend",
+    "typecheck": "npm run typecheck --prefix frontend",
+    "test": "node scripts/test.js",
+    "build": "npm run build --prefix frontend"
   }
 }

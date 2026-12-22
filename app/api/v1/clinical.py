@@ -1,12 +1,17 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from app.core.database import get_db
 from app.models.models import Patient
 from app.services.llm import generate_json_response
+from app.api.v1.deps import verify_active_dentist
+from app.models.models import User
+from app.services.audit_log import record_audit_event
 from datetime import datetime, timezone
 
 router = APIRouter(prefix="/clinical", tags=["Clinical"])
+logger = logging.getLogger(__name__)
 
 class ToothAuditRequest(BaseModel):
     patient_id: int
@@ -14,11 +19,29 @@ class ToothAuditRequest(BaseModel):
     proposed_condition: str
 
 @router.post("/audit-tooth")
-async def audit_tooth_action(payload: ToothAuditRequest, db: Session = Depends(get_db)):
+async def audit_tooth_action(
+    payload: ToothAuditRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(verify_active_dentist),
+):
     # 1. Fetch real patient from SQLite database
-    patient = db.query(Patient).filter(Patient.id == payload.patient_id).first()
+    patient = db.query(Patient).filter(
+        Patient.id == payload.patient_id,
+        Patient.clinic_id == current_user.clinic_id,
+    ).first()
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found in database")
+
+    record_audit_event(
+        db,
+        actor_id=current_user.id,
+        clinic_id=current_user.clinic_id,
+        action="clinical.tooth_audit.requested",
+        entity_type="patient",
+        entity_id=patient.id,
+        metadata={"tooth_number": payload.tooth_number},
+    )
+    db.commit()
 
     try:
         # 2. Construct prompt incorporating real database records
@@ -28,9 +51,9 @@ async def audit_tooth_action(payload: ToothAuditRequest, db: Session = Depends(g
         
         prompt = f"""
         You are an elite Clinical Audit Guardrail AI agent for GFI Dental OS.
-        Evaluate the proposed dental treatment against the patient's actual database medical profile.
+        Evaluate the proposed dental treatment against the relevant clinical history.
+        Do not request or infer the patient's identity.
 
-        Patient Name: {patient.name}
         Known Allergies: {allergies}
         Medical History: {patient.medical_history}
         Surgical Notes: {surgical_notes}
@@ -51,7 +74,8 @@ async def audit_tooth_action(payload: ToothAuditRequest, db: Session = Depends(g
         audit_report = await generate_json_response(system_prompt, user_prompt)
         
         # Ensure fallback doesn't crash the payload mapping
-        if audit_report.get("simulated"):
+        is_simulated = bool(audit_report.get("simulated"))
+        if is_simulated:
             is_warning = "penicillin" in str(allergies).lower() and "antibiotic" in payload.proposed_condition.lower()
             audit_report = {
                 "safety_status": "WARNING" if is_warning else "CLEAR",
@@ -60,7 +84,8 @@ async def audit_tooth_action(payload: ToothAuditRequest, db: Session = Depends(g
             }
             
         return {
-            "status": "Completed",
+            "status": "simulated" if is_simulated else "completed",
+            "is_demo_data": is_simulated,
             "agent": "ClinicalAuditGuardrail",
             "packet": {
                 "patient": patient.name,
@@ -69,13 +94,13 @@ async def audit_tooth_action(payload: ToothAuditRequest, db: Session = Depends(g
             },
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
-    except Exception as e:
-        return {
-            "status": "Fallback",
-            "agent": "ClinicalAuditGuardrail",
-            "packet": {
-                "safety_status": "WARNING",
-                "clinical_note": f"Local LLM unreachable, default safety check active: {str(e)}"
-            },
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        }
+    except Exception as exc:
+        logger.warning(
+            "Clinical audit unavailable for clinic %s (%s)",
+            current_user.clinic_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Clinical audit unavailable; clinician review is required.",
+        ) from exc

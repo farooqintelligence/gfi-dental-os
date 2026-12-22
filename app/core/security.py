@@ -1,18 +1,20 @@
 from datetime import datetime, timedelta
 import os
 import re
+import secrets
 from pathlib import Path
 from uuid import uuid4
 from typing import Optional
-from jose import jwt
+import jwt
 from passlib.context import CryptContext
+from app.core.config import get_app_environment
 
-_DEVELOPMENT_SECRET = "development-only-change-this-jwt-secret-before-deployment"
 SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+APP_ENVIRONMENT = get_app_environment()
 if not SECRET_KEY:
-    if os.getenv("APP_ENV", "development").lower() in {"production", "prod"}:
-        raise RuntimeError("JWT_SECRET_KEY must be set in production")
-    SECRET_KEY = _DEVELOPMENT_SECRET
+    if APP_ENVIRONMENT in {"staging", "production"}:
+        raise RuntimeError("JWT_SECRET_KEY must be set in staging and production")
+    SECRET_KEY = secrets.token_urlsafe(48)
 if len(SECRET_KEY) < 32:
     raise RuntimeError("JWT_SECRET_KEY must contain at least 32 characters")
 
@@ -70,10 +72,11 @@ def get_password_hash(password: str) -> str:
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.utcnow() + expires_delta
-    else:
-        expire = datetime.utcnow() + timedelta(minutes=15)
+    expire = datetime.utcnow() + (
+        expires_delta
+        if expires_delta is not None
+        else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    )
     to_encode.update({"exp": expire})
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt

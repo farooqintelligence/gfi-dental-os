@@ -6,9 +6,10 @@ import requests
 import json
 import sys
 import time
+import os
 
 BASE = "http://127.0.0.1:8000"
-BYPASS_HEADER = {"X-Admin-Bypass-Key": "GFI_MASTER_ADMIN_BYPASS_2026_SECURE_KEY"}
+AUTH_HEADER = {"Authorization": f"Bearer {os.environ.get('GFI_TEST_ACCESS_TOKEN', '')}"}
 
 results = []
 
@@ -18,9 +19,9 @@ def test_endpoint(name, method, url, expect_keys=None):
     print(f"  {method} {url}")
     try:
         if method == "POST":
-            resp = requests.post(url, headers=BYPASS_HEADER, json={}, timeout=30)
+            resp = requests.post(url, headers=AUTH_HEADER, json={}, timeout=30)
         else:
-            resp = requests.get(url, headers=BYPASS_HEADER, timeout=30)
+            resp = requests.get(url, headers=AUTH_HEADER, timeout=30)
         
         print(f"  STATUS: {resp.status_code}")
         try:

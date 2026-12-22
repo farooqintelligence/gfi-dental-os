@@ -1,17 +1,16 @@
-import hmac
 import logging
 import mimetypes
-import os
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import license_certificate_directory, validate_dental_license_format
+from app.api.v1.deps import verify_active_clinic_user
 from app.models.models import Clinic, LicenseReviewAuditLog, User, VerificationStatus
 from app.services.security_audit import record_security_event
 
@@ -21,23 +20,16 @@ logger = logging.getLogger(__name__)
 
 def verify_license_reviewer(
     request: Request,
+    current_user: User = Depends(verify_active_clinic_user),
     db: Session = Depends(get_db),
-    reviewer_key: str | None = Header(default=None, alias="X-License-Reviewer-Key"),
 ) -> str:
-    configured_key = os.getenv("LICENSE_REVIEWER_API_KEY")
-    reviewer_id = os.getenv("LICENSE_REVIEWER_ID")
-    if not configured_key or not reviewer_id:
+    if current_user.role != "SUPER_ADMIN":
+        record_security_event(db, request, "LICENSE_REVIEWER_AUTH_FAILED", current_user)
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="License review service is not configured",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="License review access requires a super administrator.",
         )
-    if reviewer_key is None or not hmac.compare_digest(reviewer_key, configured_key):
-        record_security_event(db, request, "LICENSE_REVIEWER_AUTH_FAILED")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid reviewer credentials",
-        )
-    return reviewer_id
+    return str(current_user.id)
 
 
 class LicenseReviewQueueEntry(BaseModel):
@@ -267,7 +259,10 @@ def decide_license_review(
         db.refresh(audit_entry)
     except Exception as exc:
         db.rollback()
-        logger.exception("Failed to persist license review for user %s", user_id)
+        logger.error(
+            "Failed to persist license review (exception_type=%s)",
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to save license review decision",

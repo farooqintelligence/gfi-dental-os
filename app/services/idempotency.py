@@ -81,7 +81,11 @@ def reserve_idempotency(
         ) from exc
     except SQLAlchemyError as exc:
         db.rollback()
-        logger.exception("Unable to reserve idempotency key for operation %s", operation)
+        logger.error(
+            "Unable to reserve idempotency key for operation %s (exception_type=%s)",
+            operation,
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Idempotency service is temporarily unavailable",
@@ -101,6 +105,9 @@ def mark_idempotency_failed(db: Session, record: IdempotencyRecord) -> None:
         record.state = "FAILED"
         record.updated_at = datetime.utcnow()
         db.commit()
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
         db.rollback()
-        logger.exception("Unable to release failed idempotency reservation")
+        logger.error(
+            "Unable to release failed idempotency reservation (exception_type=%s)",
+            type(exc).__name__,
+        )

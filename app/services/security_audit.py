@@ -26,6 +26,10 @@ def record_security_event(
     )
     try:
         db.commit()
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
         db.rollback()
-        logger.exception("Failed to persist security audit event %s", event_type)
+        logger.error(
+            "Failed to persist security audit event %s (exception_type=%s)",
+            event_type,
+            type(exc).__name__,
+        )

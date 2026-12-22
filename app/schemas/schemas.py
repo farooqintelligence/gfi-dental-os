@@ -36,6 +36,11 @@ class Token(BaseModel):
     access_token: str
     token_type: str
 
+class AuthSessionResponse(BaseModel):
+    user_id: int
+    clinic_id: int
+    role: str
+
 class TokenData(BaseModel):
     email: Optional[str] = None
     role: Optional[str] = None
@@ -43,11 +48,11 @@ class TokenData(BaseModel):
 
 # --- Patient Schemas ---
 class PatientCreate(BaseModel):
-    name: str
-    age: int
-    gender: str
-    phone: str
-    medical_history: Optional[str] = None
+    name: str = Field(min_length=1, max_length=200)
+    age: int = Field(ge=0, le=130)
+    gender: str = Field(min_length=1, max_length=40)
+    phone: str = Field(min_length=3, max_length=32)
+    medical_history: Optional[str] = Field(default=None, max_length=4000)
 
 class PatientResponse(BaseModel):
     id: int
@@ -64,10 +69,10 @@ class PatientResponse(BaseModel):
 
 # --- Appointment Schemas ---
 class AppointmentCreate(BaseModel):
-    patient_id: int
-    doctor_name: str
+    patient_id: int = Field(gt=0)
+    doctor_name: str = Field(min_length=1, max_length=200)
     appointment_time: datetime
-    notes: Optional[str] = None
+    notes: Optional[str] = Field(default=None, max_length=4000)
 
 class AppointmentResponse(BaseModel):
     id: int
@@ -83,10 +88,10 @@ class AppointmentResponse(BaseModel):
 
 # --- Treatment Plan Schemas ---
 class TreatmentPlanCreate(BaseModel):
-    patient_id: int
-    diagnosis: str
-    procedure_name: str
-    cost: float
+    patient_id: int = Field(gt=0)
+    diagnosis: str = Field(min_length=1, max_length=4000)
+    procedure_name: str = Field(min_length=1, max_length=200)
+    cost: float = Field(ge=0, le=100000000)
 
 class TreatmentPlanResponse(BaseModel):
     id: int

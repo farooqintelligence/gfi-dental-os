@@ -121,7 +121,11 @@ async def handle_inbound_call(
         call_event.processing_ms = round((perf_counter() - started_at) * 1000)
         db.commit()
         mark_idempotency_failed(db, idempotency_record)
-        logger.exception("Inbound-call AI processing failed for clinic %s", clinic.id)
+        logger.warning(
+            "Inbound-call AI processing failed for clinic %s (%s)",
+            clinic.id,
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI call processing is temporarily unavailable",

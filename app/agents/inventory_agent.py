@@ -1,12 +1,23 @@
-import asyncio
 import json
+
+from pydantic import BaseModel, Field, StrictInt, ValidationError
 from sqlalchemy.orm import Session
 from app.models.models import InventoryItem, PurchaseOrder
-from app.services.llm import generate_json_response
+from app.services.llm import (
+    LLMServiceError,
+    generate_json_response,
+    require_live_llm_response,
+)
+
+
+class InventoryAssessment(BaseModel):
+    supplier_name: str = Field(min_length=1, max_length=200)
+    total_cost: float = Field(ge=0, le=9_999_999_999.99, allow_inf_nan=False)
+    reorder_quantities: dict[str, StrictInt]
 
 class InventoryAgent:
     """
-    Inventory & Supply Chain Auto-Pilot Agent (Cost Moat)
+    AI-assisted inventory purchase-order draft generator.
     """
     async def monitor_and_order(self, db: Session, clinic_id: int):
         items = db.query(InventoryItem).filter(
@@ -17,7 +28,10 @@ class InventoryAgent:
         if not items:
             return None
             
-        items_payload = [{"sku": i.sku, "name": i.name, "current_stock": i.quantity} for i in items]
+        items_payload = [
+            {"sku": item.sku, "name": item.name, "current_stock": float(item.quantity)}
+            for item in items
+        ]
         
         system_prompt = (
             "You are a dental supply chain procurement agent. Given a list of low-stock inventory items, "
@@ -26,23 +40,37 @@ class InventoryAgent:
         )
         user_prompt = f"Low Stock Items: {json.dumps(items_payload)}"
         
-        llm_response = await generate_json_response(system_prompt, user_prompt)
-        
-        if llm_response.get("simulated"):
-            supplier = "Henry Schein (Simulated)"
-            total_cost = 450.00
-            order_data = [{"sku": i.sku, "name": i.name, "order_qty": 100} for i in items]
-        else:
-            supplier = llm_response.get("supplier_name", "Unknown Supplier")
-            total_cost = float(llm_response.get("total_cost", 0.0))
-            reorder_q = llm_response.get("reorder_quantities", {})
-            order_data = [{"sku": i.sku, "name": i.name, "order_qty": reorder_q.get(i.sku, 100)} for i in items]
+        llm_response = require_live_llm_response(
+            await generate_json_response(system_prompt, user_prompt)
+        )
+        try:
+            assessment = InventoryAssessment.model_validate(llm_response)
+        except ValidationError as exc:
+            raise LLMServiceError("Inventory assessment is invalid") from exc
+
+        expected_skus = {item.sku for item in items}
+        reorder_quantities = assessment.reorder_quantities
+        if (
+            set(reorder_quantities) != expected_skus
+            or not assessment.supplier_name.strip()
+            or any(quantity < 1 or quantity > 100_000 for quantity in reorder_quantities.values())
+        ):
+            raise LLMServiceError("Inventory assessment contains invalid reorder quantities")
+
+        order_data = [
+            {
+                "sku": item.sku,
+                "name": item.name,
+                "order_qty": reorder_quantities[item.sku],
+            }
+            for item in items
+        ]
             
         po = PurchaseOrder(
             clinic_id=clinic_id,
-            supplier_name=supplier,
+            supplier_name=assessment.supplier_name.strip(),
             items_json=json.dumps(order_data),
-            total_cost=total_cost,
+            total_cost=assessment.total_cost,
             status="Drafted"
         )
         db.add(po)

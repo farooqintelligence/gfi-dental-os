@@ -8,8 +8,10 @@ from sqlalchemy.orm import Session
 from pydantic import EmailStr
 
 from app.core.database import get_db
+from app.core.config import demo_mode_enabled
 from app.models.models import Clinic, User, VerificationStatus
-from app.schemas.schemas import UserCreate, UserResponse, Token
+from app.schemas.schemas import AuthSessionResponse, UserCreate, UserResponse, Token
+from app.api.v1.deps import verify_active_clinic_user
 from app.core.security import (
     create_access_token,
     get_password_hash,
@@ -18,6 +20,7 @@ from app.core.security import (
     verify_password,
 )
 from app.services.security_audit import record_security_event
+from app.services.audit_log import record_audit_event
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -78,7 +81,7 @@ async def register_user(
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(exc),
+                detail="License certificate must be a valid PDF, PNG, or JPEG file",
             ) from exc
 
         clinic = Clinic(
@@ -105,6 +108,15 @@ async def register_user(
             license_certificate_path=certificate_path,
         )
         db.add(db_user)
+        db.flush()
+        record_audit_event(
+            db,
+            actor_id=db_user.id,
+            clinic_id=clinic.id,
+            action="clinic_account.registered",
+            entity_type="user",
+            entity_id=db_user.id,
+        )
         db.commit()
         db.refresh(db_user)
         return db_user
@@ -113,40 +125,58 @@ async def register_user(
         if certificate_path:
             try:
                 os.remove(certificate_path)
-            except OSError:
-                logger.exception("Failed to remove uncommitted license certificate")
+            except OSError as cleanup_error:
+                logger.error(
+                    "Failed to remove uncommitted license certificate (exception_type=%s)",
+                    type(cleanup_error).__name__,
+                )
         raise
     except IntegrityError:
         db.rollback()
         if certificate_path:
             try:
                 os.remove(certificate_path)
-            except OSError:
-                logger.exception("Failed to remove uncommitted license certificate")
+            except OSError as cleanup_error:
+                logger.error(
+                    "Failed to remove uncommitted license certificate (exception_type=%s)",
+                    type(cleanup_error).__name__,
+                )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email, clinic mobile, or dental license number is already registered",
         )
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
         db.rollback()
         if certificate_path:
             try:
                 os.remove(certificate_path)
-            except OSError:
-                logger.exception("Failed to remove uncommitted license certificate")
-        logger.exception("Database error while registering clinic account")
+            except OSError as cleanup_error:
+                logger.error(
+                    "Failed to remove uncommitted license certificate (exception_type=%s)",
+                    type(cleanup_error).__name__,
+                )
+        logger.error(
+            "Database error while registering clinic account (exception_type=%s)",
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to register clinic account",
         )
-    except Exception:
+    except Exception as exc:
         db.rollback()
         if certificate_path:
             try:
                 os.remove(certificate_path)
-            except OSError:
-                logger.exception("Failed to remove uncommitted license certificate")
-        logger.exception("Unexpected error while registering clinic account")
+            except OSError as cleanup_error:
+                logger.error(
+                    "Failed to remove uncommitted license certificate (exception_type=%s)",
+                    type(cleanup_error).__name__,
+                )
+        logger.error(
+            "Unexpected error while registering clinic account (exception_type=%s)",
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to register clinic account",
@@ -190,7 +220,21 @@ def login_for_access_token(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=detail,
         )
-    if user.role not in {"DENTIST", "CLINIC_ADMIN"} or clinic.subscription_status != "active":
+    allowed_login_roles = {
+        "SUPER_ADMIN",
+        "TENANT_ADMIN",
+        "DENTIST",
+        "CLINIC_ADMIN",
+        "STAFF",
+        "READ_ONLY_DEMO",
+    }
+    if user.role == "READ_ONLY_DEMO" and not demo_mode_enabled():
+        record_security_event(db, request, "LOGIN_BLOCKED_DEMO_DISABLED", user)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo access is disabled.",
+        )
+    if user.role not in allowed_login_roles or clinic.subscription_status != "active":
         record_security_event(db, request, "LOGIN_BLOCKED_UNAUTHORIZED_ROLE", user)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -201,3 +245,14 @@ def login_for_access_token(
         data={"sub": user.email, "role": user.role, "clinic_id": user.clinic_id}
     )
     return {"access_token": access_token, "token_type": "bearer"}
+
+
+@router.get("/session", response_model=AuthSessionResponse)
+def get_authenticated_session(
+    current_user: User = Depends(verify_active_clinic_user),
+):
+    return {
+        "user_id": current_user.id,
+        "clinic_id": current_user.clinic_id,
+        "role": current_user.role,
+    }

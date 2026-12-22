@@ -2,6 +2,7 @@ import {
   FleetEntityType,
   FleetOfflineTransaction,
   FleetSyncBatchResponse,
+  getCurrentSession,
   registerFleetBranch,
   submitFleetSyncBatch,
 } from './api';
@@ -43,23 +44,19 @@ export interface FleetQueueSummary {
   conflict_detail?: string | null;
 }
 
-function getClinicStorageScope(): string {
-  const token = window.localStorage.getItem('access_token');
-  const encodedPayload = token?.split('.')[1];
-  if (!encodedPayload) throw new Error('Sign in before accessing this clinic offline store.');
-  try {
-    const base64 = encodedPayload.replace(/-/g, '+').replace(/_/g, '/');
-    const payload = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='))) as { clinic_id?: number | string };
-    if (payload.clinic_id === undefined || payload.clinic_id === null) throw new Error('Missing clinic context');
-    return String(payload.clinic_id).replace(/[^a-zA-Z0-9_-]/g, '_');
-  } catch {
+async function getClinicStorageScope(): Promise<string> {
+  const session = await getCurrentSession();
+  if (!session) throw new Error('Sign in before accessing this clinic offline store.');
+  if (!Number.isSafeInteger(session.clinic_id) || session.clinic_id <= 0) {
     throw new Error('Session has no valid clinic context. Sign in again.');
   }
+  return String(session.clinic_id);
 }
 
-function openDatabase(): Promise<IDBDatabase> {
+async function openDatabase(): Promise<IDBDatabase> {
+  const clinicScope = await getClinicStorageScope();
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(`${DATABASE_NAME}-${getClinicStorageScope()}`, DATABASE_VERSION);
+    const request = indexedDB.open(`${DATABASE_NAME}-${clinicScope}`, DATABASE_VERSION);
     request.onupgradeneeded = () => {
       const database = request.result;
       if (!database.objectStoreNames.contains(STATE_STORE)) {
@@ -220,10 +217,12 @@ async function readQueue(): Promise<QueuedTransaction[]> {
     const transaction = database.transaction(QUEUE_STORE, 'readonly');
     const stored = await requestResult(transaction.objectStore(QUEUE_STORE).getAll()) as EncryptedQueueItem[];
     const decrypted = await Promise.all(stored.map(async (item) => {
+      const nonce = Uint8Array.from(fromBase64(item.nonce));
+      const ciphertext = Uint8Array.from(fromBase64(item.ciphertext));
       const plaintext = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: fromBase64(item.nonce) },
+        { name: 'AES-GCM', iv: nonce },
         key,
-        fromBase64(item.ciphertext),
+        ciphertext,
       );
       return JSON.parse(new TextDecoder().decode(plaintext)) as QueuedTransaction;
     }));
@@ -282,7 +281,13 @@ export async function syncFleetQueue(): Promise<FleetSyncBatchResponse | null> {
   const unsigned = {
     batch_id: crypto.randomUUID(),
     branch_id: identity.branchId,
-    transactions: queued.map(({ localState: _localState, conflictDetail: _conflictDetail, ...transaction }) => transaction),
+    transactions: queued.map((transaction) => ({
+      transaction_id: transaction.transaction_id,
+      entity_type: transaction.entity_type,
+      record_id: transaction.record_id,
+      client_updated_at: transaction.client_updated_at,
+      changes: transaction.changes,
+    })),
   };
   const signedPayload = JSON.stringify(sortRecursively(unsigned));
   const message = new TextEncoder().encode(signedPayload);

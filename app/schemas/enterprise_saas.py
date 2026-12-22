@@ -23,15 +23,15 @@ class EnterpriseContractResponse(BaseModel):
 
 class RegionalComplianceFlags(BaseModel):
     framework: str
-    hipaa_covered_entity: bool
-    dpdp_digital_data_fiduciary: bool
+    hipaa_covered_entity: Optional[bool]
+    dpdp_digital_data_fiduciary: Optional[bool]
     data_residency_jurisdiction: str
-    encryption_at_rest: bool
-    encryption_in_transit: bool
-    audit_logging_enforced: bool
-    baa_executed: bool
+    encryption_at_rest: Optional[bool]
+    encryption_in_transit: Optional[bool]
+    audit_logging_enforced: Optional[bool]
+    baa_executed: Optional[bool]
     compliance_status: str
-    verified_at: datetime
+    assessed_at: datetime
 
 
 class TenantEnterpriseCreate(BaseModel):

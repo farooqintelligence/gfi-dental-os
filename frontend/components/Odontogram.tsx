@@ -61,13 +61,20 @@ export default function Odontogram({ clinicId, patientId }: OdontogramProps) {
 
     try {
       // 1. Sync tooth state (Creates Treatment Plan)
-      const res = await agentApi.updateToothState(clinicId, patientId, toothId.toString(), newState) as any;
+      const res = await agentApi.updateToothState(clinicId, patientId, toothId.toString(), newState) as unknown;
       setSyncStatus((prev) => ({ ...prev, [toothId]: "synced" }));
-      setTimeout(() => setSyncStatus((prev) => ({ ...prev, [toothId]: undefined as any })), 2000);
+      setTimeout(() => setSyncStatus((prev) => {
+        const next = { ...prev };
+        delete next[toothId];
+        return next;
+      }), 2000);
       
       // 2. Automatically trigger real-time Clinical Audit Guardrail
-      if (res && res.id) {
-        const auditRes = await agentApi.triggerAuditAgent(clinicId, res.id);
+      if (typeof res === "object" && res !== null && "id" in res && typeof res.id === "number") {
+        const auditRes = await agentApi.triggerAuditAgent(clinicId, res.id) as {
+          safety_status?: string;
+          notes?: string;
+        };
         if (auditRes) {
           setActiveAudit({
             status: auditRes.safety_status || "Passed",

@@ -1,10 +1,13 @@
-import os
-from google import genai
 from google.genai import types
+from app.services.ai_service import create_gemini_client
 
-client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+client = None
 
 async def create_gemini_live_session():
+    global client
+    if client is None:
+        client = create_gemini_client()
+
     # Use the live preview model designed for real-time bidirectional voice
     model_id = "gemini-2.5-flash"
     

@@ -1,50 +1,72 @@
 import asyncio
-from fastapi import APIRouter
-from app.services.gemini_voice import process_voice_intent
+from fastapi import APIRouter, Depends, HTTPException
+from app.services.ai_service import GeminiServiceError, process_inbound_call
+from app.api.v1.deps import get_current_user, verify_active_dentist
+from app.models.models import User
 
 router = APIRouter(prefix="/ai-agent", tags=["AI Voice Agent"])
 
+
 @router.get("/metrics")
-async def get_ai_metrics():
+async def get_ai_metrics(current_user: User = Depends(get_current_user)):
     return {
-        "active_status": "Autonomous Active",
+        "active_status": "Simulated demo metrics",
         "total_calls_today": 34,
         "success_rate": "99.8%",
         "average_handling_time": "1m 38s",
-        "languages_supported": ["English", "Hindi", "Telugu"]
+        "languages_supported": ["English", "Hindi", "Telugu"],
+        "is_demo_data": True,
     }
 
+
 @router.get("/calls")
-async def get_ai_calls():
+async def get_ai_calls(current_user: User = Depends(get_current_user)):
     return [
         {
-            "call_id": "call_9921",
-            "patient_name": "Rajesh Kumar",
-            "phone_number": "+91 98480 22331",
-            "intent": "Emergency Appointment Triage",
-            "duration": "1m 45s",
-            "status": "Successfully Booked",
-            "transcript": "AI: Hello, GFI Dental OS Reception. How can I assist you today?\nPatient: I have severe tooth pain on my lower right molar.\nAI: I can schedule an emergency slot with Dr. Sharma today at 4:30 PM. Shall I confirm?",
-            "timestamp": "Just now"
+            "call_id": "synthetic-demo-call-001",
+            "patient_name": "Synthetic Demo Caller",
+            "phone_number": "+1-555-0101",
+            "intent": "General scheduling inquiry",
+            "duration": "00:00",
+            "status": "Simulated only; no call or appointment was made",
+            "transcript": "Synthetic demo transcript: caller asks about clinic hours.",
+            "timestamp": "Synthetic demo record",
+            "is_demo_data": True,
         }
     ]
 
+
 @router.post("/simulate-call")
-async def simulate_call(patient_name: str = "Suresh R.", intent: str = "Emergency Molar Pain"):
+async def simulate_call(
+    patient_name: str = "Synthetic Demo Caller",
+    intent: str = "General scheduling inquiry",
+    current_user: User = Depends(verify_active_dentist),
+):
     sample_transcript = f"Patient {patient_name} called regarding {intent}."
     try:
-        gemini_analysis = await process_voice_intent(sample_transcript)
-    except Exception as e:
-        gemini_analysis = f"Fallback Analysis: Intent verified for {patient_name}."
+        result = await process_inbound_call(
+            clinic_id=current_user.clinic_id,
+            clinic_name="GFI Dental OS demo clinic",
+            spoken_utterance=sample_transcript,
+        )
+    except GeminiServiceError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Call simulation is unavailable.",
+        ) from exc
 
     return {
-        "call_id": f"call_{int(asyncio.get_event_loop().time())}",
+        "call_id": f"synthetic-demo-call-{int(asyncio.get_event_loop().time())}",
         "patient_name": patient_name,
-        "phone_number": "+91 91234 56789",
+        "phone_number": "+1-555-0101",
         "intent": intent,
-        "duration": "1m 12s",
-        "status": "Gemini AI Processed & Booked",
-        "transcript": f"AI: Welcome to GFI Dental OS. How may I assist you?\nPatient: {intent}\nAI (Gemini Verified): Analyzed intent successfully. Booking confirmed.",
-        "timestamp": "Just now",
-        "analysis": gemini_analysis
+        "duration": "00:00",
+        "status": "Simulated only; no call or appointment was made",
+        "transcript": (
+            f"Synthetic demo transcript: caller asks about {intent}. "
+            "No appointment was booked."
+        ),
+        "timestamp": "Synthetic demo record",
+        "analysis": result["voice_response"],
+        "is_demo_data": True,
     }

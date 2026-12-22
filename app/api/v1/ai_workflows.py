@@ -40,9 +40,6 @@ async def run_ai_workflow(
         if record is None:
             raise HTTPException(status_code=404, detail="Appointment not found")
         clinical_data = {
-            "appointment_id": record.id,
-            "patient_id": record.patient_id,
-            "doctor_name": record.doctor_name,
             "appointment_time": record.appointment_time,
             "status": record.status,
             "notes": record.notes,
@@ -55,11 +52,8 @@ async def run_ai_workflow(
         if record is None:
             raise HTTPException(status_code=404, detail="Treatment plan not found")
         clinical_data = {
-            "treatment_plan_id": record.id,
-            "patient_id": record.patient_id,
             "diagnosis": record.diagnosis,
             "procedure_name": record.procedure_name,
-            "cost": record.cost,
             "status": record.status,
         }
 
@@ -70,7 +64,7 @@ async def run_ai_workflow(
             clinical_data=clinical_data,
         )
     except GeminiServiceError as exc:
-        logger.exception("Gemini workflow failed for clinic %s", clinic_id)
+        logger.warning("Gemini workflow failed for clinic %s (%s)", clinic_id, type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI workflow is unavailable; verify Gemini configuration and retry.",

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.v1.deps import verify_active_dentist
+from app.api.v1.deps import verify_active_clinic_admin, verify_active_dentist
 from app.core.database import get_db
 from app.models.models import (
     Appointment,
@@ -109,7 +109,7 @@ class FleetSyncBatchResponse(BaseModel):
 
 @router.get("/branches", response_model=list[BranchNodeResponse])
 def list_branches(
-    current_user: User = Depends(verify_active_dentist),
+    current_user: User = Depends(verify_active_clinic_admin),
     db: Session = Depends(get_db),
 ):
     branches = db.query(BranchNode).filter(
@@ -243,7 +243,7 @@ def _find_entity(db: Session, clinic_id: int, transaction: FleetSyncTransaction)
 @router.post("/branches/register", response_model=BranchRegistrationResponse)
 def register_branch(
     request: BranchRegistrationRequest,
-    current_user: User = Depends(verify_active_dentist),
+    current_user: User = Depends(verify_active_clinic_admin),
     db: Session = Depends(get_db),
 ):
     try:
@@ -328,7 +328,11 @@ def sync_batch(
             saved_result = json.loads(previous_batch.result_summary)
             return FleetSyncBatchResponse.model_validate(saved_result)
         except Exception as exc:
-            logger.exception("Stored sync result is invalid for batch %s", batch.batch_id)
+            logger.error(
+                "Stored sync result is invalid for batch %s (exception_type=%s)",
+                batch.batch_id,
+                type(exc).__name__,
+            )
             raise HTTPException(status_code=500, detail="Unable to replay prior sync result") from exc
 
     now_aware = datetime.now(timezone.utc)
@@ -424,7 +428,11 @@ def sync_batch(
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
-        logger.exception("Fleet batch commit failed for clinic %s", current_user.clinic_id)
+        logger.error(
+            "Fleet batch commit failed for clinic %s (exception_type=%s)",
+            current_user.clinic_id,
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Fleet sync batch could not be committed",

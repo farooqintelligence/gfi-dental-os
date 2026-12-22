@@ -1,4 +1,50 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:8000';
+const API_BASE_URL = '/api/backend';
+
+function clearLegacyAccessToken(): void {
+  if (typeof window !== 'undefined') window.localStorage.removeItem('access_token');
+}
+
+function readCsrfCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  const cookie = document.cookie
+    .split('; ')
+    .find((entry) => entry.startsWith('gfi_csrf='));
+  return cookie ? cookie.slice('gfi_csrf='.length) : null;
+}
+
+async function csrfToken(): Promise<string> {
+  const existing = readCsrfCookie();
+  if (existing) return existing;
+
+  const response = await fetch(`${API_BASE_URL}/csrf`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new ApiError('Unable to establish a secure session.', response.status);
+  const payload = await response.json() as { token?: unknown };
+  if (typeof payload.token !== 'string' || !payload.token) {
+    throw new Error('Backend did not provide a CSRF token.');
+  }
+  return payload.token;
+}
+
+export async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  clearLegacyAccessToken();
+  const headers = new Headers(init.headers);
+  headers.delete('authorization');
+  headers.delete('cookie');
+
+  const method = (init.method ?? 'GET').toUpperCase();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    headers.set('x-csrf-token', await csrfToken());
+  }
+
+  return fetch(input, {
+    ...init,
+    headers,
+    credentials: 'same-origin',
+  });
+}
 
 export interface TelephonyCallLog {
   id: string;
@@ -21,7 +67,7 @@ export interface ECAHWorkflowRequest {
 
 export interface ECAHAgentResult {
   agent_type: 'emergency' | 'consult' | 'audit' | 'handover';
-  status: 'completed' | 'timeout' | 'error';
+  status: 'completed' | 'timeout' | 'error' | 'simulated';
   execution_time_ms: number;
   output: Record<string, unknown> | null;
   error: string | null;
@@ -30,7 +76,7 @@ export interface ECAHAgentResult {
 export interface ECAHWorkflowResponse {
   clinic_id: number;
   operation_type: 'ECAH_FULL_SWEEP';
-  status: 'completed' | 'partial';
+  status: 'completed' | 'partial' | 'simulated';
   execution_time_ms: number;
   agents: ECAHAgentResult[];
 }
@@ -132,15 +178,13 @@ export interface LicenseReviewAuditEntry {
 }
 
 async function licenseReviewerRequest<T>(
-  reviewerKey: string,
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/admin/license-reviews${path}`, {
+  const response = await apiFetch(`${API_BASE_URL}/api/v1/admin/license-reviews${path}`, {
     ...init,
     headers: {
       ...init.headers,
-      'X-License-Reviewer-Key': reviewerKey,
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     },
     cache: 'no-store',
@@ -153,26 +197,24 @@ async function licenseReviewerRequest<T>(
   return payload as T;
 }
 
-export function getPendingLicenseReviews(reviewerKey: string) {
-  return licenseReviewerRequest<LicenseReviewEntry[]>(reviewerKey, '/pending');
+export function getPendingLicenseReviews() {
+  return licenseReviewerRequest<LicenseReviewEntry[]>('/pending');
 }
 
-export function getVerifiedLicenseAccounts(reviewerKey: string) {
-  return licenseReviewerRequest<LicenseReviewEntry[]>(reviewerKey, '/verified');
+export function getVerifiedLicenseAccounts() {
+  return licenseReviewerRequest<LicenseReviewEntry[]>('/verified');
 }
 
-export function getLicenseReviewAudit(reviewerKey: string) {
-  return licenseReviewerRequest<LicenseReviewAuditEntry[]>(reviewerKey, '/audit');
+export function getLicenseReviewAudit() {
+  return licenseReviewerRequest<LicenseReviewAuditEntry[]>('/audit');
 }
 
 export function decideLicenseReview(
-  reviewerKey: string,
   userId: number,
   decision: 'VERIFIED' | 'REJECTED' | 'REVOKED',
   reviewReason: string,
 ) {
   return licenseReviewerRequest<{ audit_id: number; decision: string }>(
-    reviewerKey,
     `/${userId}/decision`,
     {
       method: 'POST',
@@ -181,10 +223,12 @@ export function decideLicenseReview(
   );
 }
 
-export async function downloadLicenseCertificate(reviewerKey: string, userId: number): Promise<Blob> {
-  const response = await fetch(
+export async function downloadLicenseCertificate(userId: number): Promise<Blob> {
+  const response = await apiFetch(
     `${API_BASE_URL}/api/v1/admin/license-reviews/${userId}/certificate`,
-    { headers: { 'X-License-Reviewer-Key': reviewerKey }, cache: 'no-store' },
+    {
+      cache: 'no-store',
+    },
   );
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { detail?: string } | null;
@@ -211,16 +255,15 @@ export class ApiError extends Error {
   }
 }
 
-async function postIdempotentJson<T>(path: string, payload: unknown, token: string): Promise<T> {
+async function postIdempotentJson<T>(path: string, payload: unknown): Promise<T> {
   const idempotencyKey = crypto.randomUUID();
   const body = JSON.stringify(payload);
   let response: Response | undefined;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      response = await fetch(`${API_BASE_URL}${path}`, {
+      response = await apiFetch(`${API_BASE_URL}${path}`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
           'Idempotency-Key': idempotencyKey,
         },
@@ -236,7 +279,6 @@ async function postIdempotentJson<T>(path: string, payload: unknown, token: stri
 
   if (!response) throw new Error('Request failed before a response was received.');
   if (response.status === 401) {
-    window.localStorage.removeItem('access_token');
     throw new Error('Your session expired. Sign in again.');
   }
   const result = await response.json().catch(() => null) as T | { detail?: string } | null;
@@ -258,7 +300,7 @@ export async function registerUser(user: RegistrationRequest) {
   formData.set('license_certificate', user.license_certificate);
   if (user.clinic_mobile) formData.set('clinic_mobile', user.clinic_mobile);
 
-  const response = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
+  const response = await apiFetch(`${API_BASE_URL}/api/v1/auth/register`, {
     method: 'POST',
     body: formData,
   });
@@ -273,7 +315,7 @@ export async function registerUser(user: RegistrationRequest) {
 
 export async function loginUser(email: string, password: string) {
   const body = new URLSearchParams({ username: email, password });
-  const response = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
+  const response = await apiFetch(`${API_BASE_URL}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -284,24 +326,15 @@ export async function loginUser(email: string, password: string) {
     throw new ApiError(error?.detail ?? 'Invalid email or password.', response.status);
   }
 
-  const token = (await response.json()) as { access_token: string; token_type: string };
-  window.localStorage.setItem('access_token', token.access_token);
-  return token;
+  return response.json() as Promise<{ authenticated: boolean; token_type: string }>;
 }
 
 export async function getTelephonyCallLogs(): Promise<TelephonyCallLog[]> {
-  const token = window.localStorage.getItem('access_token');
-  if (!token) {
-    throw new Error('Sign in to view clinic call activity.');
-  }
-
-  const response = await fetch(`${API_BASE_URL}/api/v1/telephony/calls?limit=25`, {
-    headers: { Authorization: `Bearer ${token}` },
+  const response = await apiFetch(`${API_BASE_URL}/api/v1/telephony/calls?limit=25`, {
     cache: 'no-store',
   });
 
   if (response.status === 401) {
-    window.localStorage.removeItem('access_token');
     throw new Error('Your session expired. Sign in again.');
   }
   if (!response.ok) {
@@ -314,15 +347,11 @@ export async function getTelephonyCallLogs(): Promise<TelephonyCallLog[]> {
 export async function executeECAHWorkflow(
   request: ECAHWorkflowRequest,
 ): Promise<ECAHWorkflowResponse> {
-  const token = window.localStorage.getItem('access_token');
-  if (!token) throw new Error('Sign in to run ECAH workflows.');
-  return postIdempotentJson<ECAHWorkflowResponse>('/api/v1/ecah/execute-workflow', request, token);
+  return postIdempotentJson<ECAHWorkflowResponse>('/api/v1/ecah/execute-workflow', request);
 }
 
 export async function auditClaim(request: ClaimsAuditRequest): Promise<ClaimsAuditResponse> {
-  const token = window.localStorage.getItem('access_token');
-  if (!token) throw new Error('Sign in to audit insurance claims.');
-  return postIdempotentJson<ClaimsAuditResponse>('/api/v1/claims/audit-and-submit', request, token);
+  return postIdempotentJson<ClaimsAuditResponse>('/api/v1/claims/audit-and-submit', request);
 }
 
 export async function executeAgentSwarm(request: {
@@ -330,32 +359,41 @@ export async function executeAgentSwarm(request: {
   patient_context: string;
   clinic_parameters: { region?: string; insurance_tariff_context?: string; compliance_rules?: string };
 }): Promise<AgentSwarmResponse> {
-  const token = window.localStorage.getItem('access_token');
-  if (!token) throw new Error('Sign in to execute agent workflows.');
-  return postIdempotentJson<AgentSwarmResponse>('/api/v1/swarm/execute-comprehensive-case', request, token);
+  return postIdempotentJson<AgentSwarmResponse>('/api/v1/swarm/execute-comprehensive-case', request);
 }
 
-function requireAccessToken(): string {
-  const bypassKey = typeof window !== 'undefined' ? window.localStorage.getItem('bypass_key') : null;
-  const envBypass = process.env.NEXT_PUBLIC_GFI_BYPASS_KEY || "GFI_MASTER_ADMIN_BYPASS_2026_SECURE_KEY";
-  if (bypassKey || envBypass) return "BYPASS_TOKEN_ACTIVE";
-  const token = window.localStorage.getItem('access_token');
-  if (!token) throw new Error('Sign in with a verified clinic account to use fleet sync.');
-  return token;
+export interface AuthenticatedSession {
+  user_id: number;
+  clinic_id: number;
+  role: string;
+}
+
+export async function getCurrentSession(): Promise<AuthenticatedSession | null> {
+  const response = await apiFetch(`${API_BASE_URL}/api/v1/auth/session`, { cache: 'no-store' });
+  if (response.status === 401) return null;
+  const payload = await response.json().catch(() => null) as AuthenticatedSession | { detail?: string } | null;
+  if (!response.ok || !payload || !('clinic_id' in payload)) {
+    const detail = payload && 'detail' in payload ? payload.detail : undefined;
+    throw new ApiError(detail ?? 'Unable to verify the current session.', response.status);
+  }
+  return payload;
+}
+
+export async function logoutUser(): Promise<void> {
+  const response = await apiFetch(`${API_BASE_URL}/api/v1/auth/logout`, { method: 'POST' });
+  if (!response.ok) throw new ApiError('Unable to end the current session.', response.status);
 }
 
 export async function registerFleetBranch(locationName: string, publicKey: string) {
-  const response = await fetch(`${API_BASE_URL}/api/v1/fleet/branches/register`, {
+  const response = await apiFetch(`${API_BASE_URL}/api/v1/fleet/branches/register`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${requireAccessToken()}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ location_name: locationName, public_key: publicKey }),
   });
   const payload = await response.json().catch(() => null) as { branch_id?: string; detail?: string } | null;
   if (response.status === 401) {
-    window.localStorage.removeItem('access_token');
     throw new Error('Your session expired. Sign in again.');
   }
   if (!response.ok || !payload?.branch_id) {
@@ -365,13 +403,11 @@ export async function registerFleetBranch(locationName: string, publicKey: strin
 }
 
 export async function getFleetBranches(): Promise<FleetBranch[]> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/fleet/branches`, {
-    headers: { Authorization: `Bearer ${requireAccessToken()}` },
+  const response = await apiFetch(`${API_BASE_URL}/api/v1/fleet/branches`, {
     cache: 'no-store',
   });
   const payload = await response.json().catch(() => null) as FleetBranch[] | { detail?: string } | null;
   if (response.status === 401) {
-    window.localStorage.removeItem('access_token');
     throw new Error('Your session expired. Sign in again.');
   }
   if (!response.ok || !Array.isArray(payload)) {
@@ -387,10 +423,9 @@ export async function submitFleetSyncBatch(
     signature: string;
   },
 ): Promise<FleetSyncBatchResponse> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/fleet/sync-batch`, {
+  const response = await apiFetch(`${API_BASE_URL}/api/v1/fleet/sync-batch`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${requireAccessToken()}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
@@ -398,7 +433,6 @@ export async function submitFleetSyncBatch(
   });
   const payload = await response.json().catch(() => null) as FleetSyncBatchResponse | { detail?: string } | null;
   if (response.status === 401) {
-    window.localStorage.removeItem('access_token');
     throw new Error('Your session expired. Sign in again.');
   }
   if (!response.ok) {
@@ -408,40 +442,19 @@ export async function submitFleetSyncBatch(
   return payload as FleetSyncBatchResponse;
 }
 
-export async function sendClinicalQuery(promptText: string) {
-  try {
-    const response = await fetch(`${API_BASE_URL}/api/clinical-chat`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ prompt: promptText }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Server error: ${response.statusText}`);
-    }
-
-    const data = await response.json();
-    return data.response; // Returns the AI-generated response text
-  } catch (error) {
-    console.error('Failed to communicate with GFI Dental backend:', error);
-    return 'Error: Unable to reach the AI core cluster. Ensure FastAPI is running.';
-  }
-}
 export const agentApi = {
   // Agents
   triggerInsuranceAgent: (clinicId: number, treatmentPlanId: number) =>
-    postIdempotentJson(`/api/v1/agents/insurance/process/${clinicId}/${treatmentPlanId}`, {}, requireAccessToken()),
+    postIdempotentJson(`/api/v1/agents/insurance/process/${clinicId}/${treatmentPlanId}`, {}),
     
   triggerRetentionAgent: (clinicId: number) =>
-    postIdempotentJson(`/api/v1/agents/retention/scan/${clinicId}`, {}, requireAccessToken()),
+    postIdempotentJson(`/api/v1/agents/retention/scan/${clinicId}`, {}),
     
   triggerInventoryAgent: (clinicId: number) =>
-    postIdempotentJson(`/api/v1/agents/inventory/monitor/${clinicId}`, {}, requireAccessToken()),
+    postIdempotentJson(`/api/v1/agents/inventory/monitor/${clinicId}`, {}),
     
   triggerAuditAgent: (clinicId: number, treatmentPlanId: number) =>
-    postIdempotentJson(`/api/v1/agents/audit/check/${clinicId}/${treatmentPlanId}`, {}, requireAccessToken()),
+    postIdempotentJson(`/api/v1/agents/audit/check/${clinicId}/${treatmentPlanId}`, {}),
 
   // Odontogram / Treatment Plans
   updateToothState: (clinicId: number, patientId: number, toothId: string, state: string) =>
@@ -451,5 +464,5 @@ export const agentApi = {
         diagnosis: `Tooth ${toothId}: ${state}`,
         procedure_name: `Intervention for ${state}`,
         cost: 0
-    }, requireAccessToken())
+    })
 };

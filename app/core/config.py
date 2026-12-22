@@ -1,0 +1,73 @@
+import os
+
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+from dotenv import load_dotenv
+
+load_dotenv(override=False)
+
+
+SUPPORTED_APP_ENVIRONMENTS = {"development", "test", "staging", "production"}
+TRUE_VALUES = {"1", "true", "yes", "on"}
+FALSE_VALUES = {"0", "false", "no", "off"}
+
+
+def get_app_environment() -> str:
+    environment = os.environ.get("APP_ENV", "development").strip().lower()
+    if environment not in SUPPORTED_APP_ENVIRONMENTS:
+        raise RuntimeError(
+            "APP_ENV must be one of: development, test, staging, production"
+        )
+    return environment
+
+
+def get_database_url() -> str:
+    environment = get_app_environment()
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    if database_url:
+        if environment in {"staging", "production"}:
+            return require_postgresql_database_url(database_url, "DATABASE_URL")
+        return database_url
+    if environment in {"staging", "production"}:
+        raise RuntimeError("DATABASE_URL is required for staging and production")
+    return "sqlite:///./data/gfi_dental_demo.db"
+
+
+def require_postgresql_database_url(database_url: str, setting_name: str) -> str:
+    try:
+        parsed_url = make_url(database_url)
+    except ArgumentError as exc:
+        raise RuntimeError(f"{setting_name} must be a valid PostgreSQL URL") from exc
+
+    if parsed_url.get_backend_name() != "postgresql":
+        raise RuntimeError(
+            f"{setting_name} must use PostgreSQL in staging and production"
+        )
+
+    return parsed_url.set(drivername="postgresql+psycopg").render_as_string(
+        hide_password=False,
+    )
+
+
+def demo_mode_enabled() -> bool:
+    raw_value = os.environ.get("DEMO_MODE", "false").strip().lower()
+    if raw_value not in TRUE_VALUES | FALSE_VALUES:
+        raise RuntimeError("DEMO_MODE must be a boolean value")
+    enabled = raw_value in TRUE_VALUES
+    if enabled and get_app_environment() in {"staging", "production"}:
+        raise RuntimeError("DEMO_MODE is not allowed in staging or production")
+    return enabled
+
+
+def external_ai_egress_enabled() -> bool:
+    raw_value = os.environ.get("ALLOW_EXTERNAL_AI_DATA_EGRESS", "false").strip().lower()
+    if raw_value not in TRUE_VALUES | FALSE_VALUES:
+        raise RuntimeError("ALLOW_EXTERNAL_AI_DATA_EGRESS must be a boolean value")
+    return raw_value in TRUE_VALUES
+
+
+def development_database_initialization_requested() -> bool:
+    raw_value = os.environ.get("GFI_INIT_DATABASE", "").strip().lower()
+    if raw_value not in {"", *TRUE_VALUES, *FALSE_VALUES}:
+        raise RuntimeError("GFI_INIT_DATABASE must be a boolean value")
+    return raw_value in TRUE_VALUES

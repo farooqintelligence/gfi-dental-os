@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import { Cloud, CloudOff, Loader2, RefreshCw, Smartphone, Trash2 } from 'lucide-react';
-import { getFleetBranches, type FleetBranch, type FleetEntityType } from '../lib/api';
+import { getCurrentSession, getFleetBranches, type FleetBranch, type FleetEntityType } from '../lib/api';
 import {
   discardFleetQueueItem,
   getFleetIdentitySummary,
@@ -30,15 +30,18 @@ export default function FleetSyncDashboard() {
     let active = true;
     const refresh = async () => {
       try {
-        const [savedIdentity, savedQueue] = await Promise.all([
+        const [savedIdentity, savedQueue, session] = await Promise.all([
           getFleetIdentitySummary(),
           getFleetQueueSummary(),
+          getCurrentSession(),
         ]);
         if (!active) return;
         setIdentity(savedIdentity);
         setQueue(savedQueue);
-        if (window.localStorage.getItem('access_token')) {
+        if (session) {
           setBranches(await getFleetBranches());
+        } else {
+          setBranches([]);
         }
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'Unable to load fleet state.');
@@ -61,7 +64,9 @@ export default function FleetSyncDashboard() {
       setMessage('Offline mode. New diffs will be encrypted and queued on this device.');
     };
 
-    setOnline(navigator.onLine);
+    queueMicrotask(() => {
+      if (active) setOnline(navigator.onLine);
+    });
     void refresh();
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);

@@ -6,15 +6,14 @@ import time
 def run_concurrently():
     print("Launching GFI Dental OS Multi-Agent Framework (FastAPI + Next.js)...")
     
-    # Define environment to share
+    # Define environment to share (do not override OPENAI_API_BASE with FastAPI's own port)
     env = os.environ.copy()
-    env["OPENAI_API_BASE"] = "http://localhost:8000/v1"
     
     try:
         # Start FastAPI backend
-        print("Starting FastAPI Backend on port 8000...")
+        print("Starting FastAPI Backend on http://127.0.0.1:8000 ...")
         backend = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "app.main:app", "--reload", "--port", "8000"],
+            [sys.executable, "-m", "uvicorn", "app.main:app", "--reload", "--host", "127.0.0.1", "--port", "8000"],
             env=env
         )
         

@@ -30,8 +30,8 @@ export default function ProfessionalOdontogram() {
       status: 'Caries (Class II)',
       surfaces: { M: 'Caries', O: 'Caries' },
       history: [
-        { date: '2026-09-15', event: 'Initial Examination - Caries diagnosed on M & O surfaces', author: 'Dr. Sarah Jenkins' },
-        { date: '2026-09-29', event: 'AI Neural Core Flagged 92% Caries Confidence', author: 'GFI AI Engine' }
+        { date: '2026-09-15', event: 'Synthetic demo examination entry', author: 'Demo clinician' },
+        { date: '2026-09-29', event: 'Synthetic demo finding; not AI-generated', author: 'Demo fixture' }
       ],
       color: 'fill-red-500/20 stroke-red-500'
     },
@@ -39,7 +39,7 @@ export default function ProfessionalOdontogram() {
       status: 'Root Canal Treated',
       surfaces: { O: 'Restored', B: 'Sound', L: 'Sound', M: 'Sound', D: 'Sound' },
       history: [
-        { date: '2025-04-10', event: 'Endodontic therapy completed & post placed', author: 'Dr. Robert Vance' }
+        { date: '2025-04-10', event: 'Synthetic demo treatment entry', author: 'Demo clinician' }
       ],
       color: 'fill-blue-500/20 stroke-blue-500'
     },
@@ -47,7 +47,7 @@ export default function ProfessionalOdontogram() {
       status: 'Porcelain Crown',
       surfaces: { O: 'Crown', M: 'Crown', D: 'Crown', B: 'Crown', L: 'Crown' },
       history: [
-        { date: '2024-11-02', event: 'Full coverage porcelain crown seated', author: 'Dr. Sarah Jenkins' }
+        { date: '2024-11-02', event: 'Synthetic demo treatment entry', author: 'Demo clinician' }
       ],
       color: 'fill-amber-500/20 stroke-amber-500'
     }
@@ -120,25 +120,22 @@ export default function ProfessionalOdontogram() {
           </div>
           <div>
             <div className="flex items-center gap-3">
-              <h3 className="text-sm font-semibold text-white">Patient: John Doe</h3>
-              <span className="text-[10px] font-mono text-neutral-400">MRN: GFI-000184</span>
+              <h3 className="text-sm font-semibold text-white">Synthetic Demo Patient</h3>
+              <span className="text-[10px] font-mono text-neutral-400">DEMO-000184</span>
             </div>
-            <p className="text-[11px] text-neutral-400 mt-0.5">Adult Dentition • Universal Numbering System (1–32)</p>
+            <p className="text-[11px] text-neutral-400 mt-0.5">Synthetic sample chart • Universal Numbering System (1–32)</p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           <button onClick={() => setCurrentTab('chart')} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${currentTab === 'chart' ? 'bg-white text-black' : 'bg-neutral-800 text-neutral-300'}`}>Odontogram</button>
           <button onClick={() => setCurrentTab('history')} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${currentTab === 'history' ? 'bg-white text-black' : 'bg-neutral-800 text-neutral-300'}`}>Clinical History</button>
-          <button onClick={() => setCurrentTab('ai')} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 ${currentTab === 'ai' ? 'bg-white text-black' : 'bg-neutral-800 text-neutral-300'}`}><Sparkles className="h-3 w-3" /> AI Review Queue</button>
+          <button onClick={() => setCurrentTab('ai')} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 ${currentTab === 'ai' ? 'bg-white text-black' : 'bg-neutral-800 text-neutral-300'}`}><Sparkles className="h-3 w-3" /> Demo Findings</button>
           <button 
-            onClick={() => {
-              alert("GFI Clinical Executive Summary compiled successfully. Opening secure print dialog...");
-              window.print();
-            }}
+          onClick={() => window.print()}
             className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-white text-xs font-medium border border-neutral-700 transition-all"
           >
-            Export PDF Report
+            Print Demo Chart
           </button>
         </div>
       </div>
@@ -228,13 +225,10 @@ export default function ProfessionalOdontogram() {
             </div>
 
             <button
-              onClick={() => {
-                handleApplyCondition('O');
-                alert(`Clinical notes and condition committed to Tooth #${selectedTooth} record.`);
-              }}
+              onClick={() => handleApplyCondition('O')}
               className="w-full py-3 rounded-xl bg-white text-black font-medium text-xs hover:bg-neutral-200 transition-all shadow-sm"
             >
-              Commit Surface & Notes
+              Update Local Demo Chart
             </button>
           </div>
         </div>
@@ -243,12 +237,12 @@ export default function ProfessionalOdontogram() {
       {currentTab === 'history' && (
         <div className="bg-neutral-900 border border-neutral-800 p-8 rounded-2xl space-y-6">
           <div>
-            <h3 className="text-lg font-semibold text-white">Clinical Audit Trail & History</h3>
-            <p className="text-xs text-neutral-400 mt-1">Immutable historical record of treatments and diagnoses for Tooth #{selectedTooth}.</p>
+            <h3 className="text-lg font-semibold text-white">Synthetic Demo History</h3>
+            <p className="text-xs text-amber-200 mt-1">Sample entries only; this history is not stored in a patient record.</p>
           </div>
 
           <div className="space-y-4">
-            {(dentition[selectedTooth]?.history || [{ date: '2026-01-01', event: 'No prior clinical events recorded.', author: 'System' }]).map((item, idx) => (
+            {(dentition[selectedTooth]?.history || [{ date: 'Demo', event: 'No sample history for this tooth.', author: 'Demo fixture' }]).map((item, idx) => (
               <div key={idx} className="p-4 rounded-xl bg-black border border-neutral-800 flex items-center justify-between">
                 <div className="flex items-start gap-3">
                   <div className="h-8 w-8 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center text-white shrink-0 mt-0.5">
@@ -270,10 +264,10 @@ export default function ProfessionalOdontogram() {
         <div className="bg-neutral-900 border border-neutral-800 p-8 rounded-2xl space-y-6">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-lg font-semibold text-white">AI Clinical Assist & Verification Queue</h3>
-              <p className="text-xs text-neutral-400 mt-1">Neural core findings extracted from recent radiograph scans. Requires clinician confirmation.</p>
+              <h3 className="text-lg font-semibold text-white">Synthetic Demo Findings</h3>
+              <p className="text-xs text-amber-200 mt-1">Examples only; not generated from images, linked to a patient, or saved as clinical findings.</p>
             </div>
-            <span className="px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 text-xs font-mono">3 Pending Reviews</span>
+            <span className="px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-200 text-xs font-mono">{aiPendingFindings.length} Samples</span>
           </div>
 
           <div className="space-y-3">
@@ -283,17 +277,17 @@ export default function ProfessionalOdontogram() {
                   <div className="h-8 w-8 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center text-white font-mono text-xs">#{finding.tooth}</div>
                   <div>
                     <h4 className="text-xs font-medium text-white">{finding.finding}</h4>
-                    <span className="text-[10px] font-mono text-emerald-400 mt-0.5 block">AI Confidence: {finding.confidence}</span>
+                    <span className="text-[10px] font-mono text-amber-200 mt-0.5 block">Sample confidence: {finding.confidence}</span>
                   </div>
                 </div>
                 <button 
                   onClick={() => {
                     setAiPendingFindings(prev => prev.filter((_, i) => i !== idx));
-                    alert(`Tooth #${finding.tooth} finding confirmed and committed.`);
+                    alert('Demo sample dismissed. No patient record was changed.');
                   }}
                   className="px-4 py-2 rounded-lg bg-white text-black text-xs font-medium hover:bg-neutral-200 transition-all"
                 >
-                  Confirm Finding
+                  Dismiss Sample
                 </button>
               </div>
             ))}

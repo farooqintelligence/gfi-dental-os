@@ -8,8 +8,13 @@ type AgentType = "insurance" | "retention" | "inventory" | "audit";
 
 interface AgentStatus {
   status: "idle" | "running" | "success" | "error";
-  response?: any;
+  response?: unknown;
   error?: string;
+}
+
+function formatResponse(response: unknown): string {
+  if (typeof response === "string") return response;
+  return JSON.stringify(response, null, 2) ?? String(response);
 }
 
 export default function AgentControlPanel({ clinicId, defaultTreatmentPlanId }: { clinicId: number, defaultTreatmentPlanId: number }) {
@@ -20,13 +25,14 @@ export default function AgentControlPanel({ clinicId, defaultTreatmentPlanId }: 
     audit: { status: "idle" }
   });
 
-  const handleRunAgent = async (type: AgentType, apiCall: () => Promise<any>) => {
+  const handleRunAgent = async (type: AgentType, apiCall: () => Promise<unknown>) => {
     setAgents(prev => ({ ...prev, [type]: { status: "running" } }));
     try {
       const res = await apiCall();
       setAgents(prev => ({ ...prev, [type]: { status: "success", response: res } }));
-    } catch (err: any) {
-      setAgents(prev => ({ ...prev, [type]: { status: "error", error: err.message || "Failed to execute" } }));
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "Failed to execute";
+      setAgents(prev => ({ ...prev, [type]: { status: "error", error: message } }));
     }
   };
 
@@ -130,9 +136,7 @@ export default function AgentControlPanel({ clinicId, defaultTreatmentPlanId }: 
                   <span className="text-red-400">{agents[card.id].error}</span>
                 ) : (
                   <pre className="text-emerald-400/90 leading-relaxed">
-                    {typeof agents[card.id].response === 'object' 
-                      ? JSON.stringify(agents[card.id].response, null, 2) 
-                      : agents[card.id].response}
+                    {formatResponse(agents[card.id].response)}
                   </pre>
                 )}
               </div>

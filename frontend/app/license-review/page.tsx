@@ -15,7 +15,6 @@ import {
 type ReviewView = 'pending' | 'verified' | 'audit';
 
 export default function LicenseReviewPage() {
-  const [reviewerKey, setReviewerKey] = useState('');
   const [view, setView] = useState<ReviewView>('pending');
   const [pendingAccounts, setPendingAccounts] = useState<LicenseReviewEntry[]>([]);
   const [verifiedAccounts, setVerifiedAccounts] = useState<LicenseReviewEntry[]>([]);
@@ -26,16 +25,12 @@ export default function LicenseReviewPage() {
   const [busy, setBusy] = useState(false);
 
   async function loadView(nextView: ReviewView = view) {
-    if (!reviewerKey) {
-      setError('Enter the configured reviewer key to continue.');
-      return;
-    }
     setBusy(true);
     setError('');
     try {
-      if (nextView === 'pending') setPendingAccounts(await getPendingLicenseReviews(reviewerKey));
-      if (nextView === 'verified') setVerifiedAccounts(await getVerifiedLicenseAccounts(reviewerKey));
-      if (nextView === 'audit') setAuditHistory(await getLicenseReviewAudit(reviewerKey));
+      if (nextView === 'pending') setPendingAccounts(await getPendingLicenseReviews());
+      if (nextView === 'verified') setVerifiedAccounts(await getVerifiedLicenseAccounts());
+      if (nextView === 'audit') setAuditHistory(await getLicenseReviewAudit());
       setView(nextView);
       setLoaded(true);
     } catch (loadError) {
@@ -54,7 +49,7 @@ export default function LicenseReviewPage() {
     setBusy(true);
     setError('');
     try {
-      await decideLicenseReview(reviewerKey, userId, decision, reviewReason.trim());
+      await decideLicenseReview(userId, decision, reviewReason.trim());
       setReviewReason('');
       await loadView(view);
     } catch (decisionError) {
@@ -67,7 +62,7 @@ export default function LicenseReviewPage() {
   async function handleCertificateDownload(userId: number) {
     setError('');
     try {
-      const certificate = await downloadLicenseCertificate(reviewerKey, userId);
+      const certificate = await downloadLicenseCertificate(userId);
       const objectUrl = URL.createObjectURL(certificate);
       const anchor = document.createElement('a');
       anchor.href = objectUrl;
@@ -97,21 +92,11 @@ export default function LicenseReviewPage() {
           Verify the license with the issuing council and inspect the original certificate before approval. Format checks alone do not establish authenticity.
         </p>
 
-        <section className="grid grid-cols-1 gap-4 border border-neutral-800 bg-neutral-950 p-5 md:grid-cols-[1fr_auto]">
-          <label className="text-xs text-neutral-300">
-            Reviewer key
-            <input
-              type="password"
-              autoComplete="off"
-              value={reviewerKey}
-              onChange={(event) => setReviewerKey(event.target.value)}
-              className="mt-2 w-full border border-neutral-700 bg-black px-3 py-2.5 text-sm text-white outline-none focus:border-neutral-400"
-            />
-          </label>
+        <section className="flex justify-end border border-neutral-800 bg-neutral-950 p-5">
           <button
             type="button"
             onClick={() => void loadView(view)}
-            disabled={busy || !reviewerKey}
+            disabled={busy}
             className="self-end inline-flex min-h-10 items-center justify-center gap-2 bg-white px-4 py-2.5 text-sm font-medium text-black disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
@@ -125,7 +110,7 @@ export default function LicenseReviewPage() {
               key={id}
               type="button"
               onClick={() => void loadView(id)}
-              disabled={busy || !reviewerKey}
+              disabled={busy}
               aria-pressed={view === id}
               className={`border px-3 py-2 text-xs ${view === id ? 'border-white bg-white text-black' : 'border-neutral-800 text-neutral-300 hover:border-neutral-600'}`}
             >
@@ -138,7 +123,7 @@ export default function LicenseReviewPage() {
 
         {!loaded ? (
           <div className="border border-neutral-800 bg-neutral-950 p-6 text-sm text-neutral-400">
-            Reviewer authentication is required to view license records.
+            Sign in with an authorized super administrator account to view license records.
           </div>
         ) : view === 'audit' ? (
           auditHistory.length === 0 ? (
@@ -174,20 +159,18 @@ export default function LicenseReviewPage() {
           </div>
         ) : (
           <div className="space-y-4">
-            {view !== 'audit' && (
-              <label className="block max-w-3xl text-xs text-neutral-300">
-                Reviewer rationale (required for every decision)
-                <textarea
-                  required
-                  minLength={5}
-                  maxLength={2000}
-                  rows={2}
-                  value={reviewReason}
-                  onChange={(event) => setReviewReason(event.target.value)}
-                  className="mt-2 w-full border border-neutral-700 bg-black px-3 py-2.5 text-sm text-white outline-none focus:border-neutral-400"
-                />
-              </label>
-            )}
+            <label className="block max-w-3xl text-xs text-neutral-300">
+              Reviewer rationale (required for every decision)
+              <textarea
+                required
+                minLength={5}
+                maxLength={2000}
+                rows={2}
+                value={reviewReason}
+                onChange={(event) => setReviewReason(event.target.value)}
+                className="mt-2 w-full border border-neutral-700 bg-black px-3 py-2.5 text-sm text-white outline-none focus:border-neutral-400"
+              />
+            </label>
             {accounts.map((account) => (
               <article key={account.user_id} className="border border-neutral-800 bg-neutral-950 p-5">
                 <div className="flex flex-wrap items-start justify-between gap-4">
