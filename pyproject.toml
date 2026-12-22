@@ -1,0 +1,3 @@
+[tool.ruff.lint.per-file-ignores]
+# Test suites legitimately use assert statements, synthetic test credentials, and isolated subprocess runners.
+"tests/*.py" = ["S101", "S105", "S603"]

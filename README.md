@@ -119,7 +119,7 @@ gfi-dental-os/
 Prerequisites: **Python 3.11+** and **Node.js 20+**.
 
 ```bash
-git clone https://github.com/supportgfidental/gfi-dental-os.git
+git clone https://github.com/farooqintelligence/gfi-dental-os.git
 cd gfi-dental-os
 npm run quickstart
 ```

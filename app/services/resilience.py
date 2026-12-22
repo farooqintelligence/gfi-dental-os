@@ -2,7 +2,7 @@ import asyncio
 import importlib
 import logging
 import os
-import random
+import secrets
 from time import perf_counter
 from typing import Any, Awaitable, Callable, TypeVar
 
@@ -85,7 +85,7 @@ async def call_gemini_resilient(
                 if not retryable:
                     break
                 delay = min(0.25 * (2 ** attempt), 2.0)
-                await asyncio.sleep(delay + random.random() * delay * 0.25)
+                await asyncio.sleep(delay + (secrets.randbelow(1000) / 1000.0) * delay * 0.25)
 
         raise GeminiServiceError("Gemini request failed after bounded retries") from last_error
     finally:

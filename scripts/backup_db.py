@@ -52,9 +52,20 @@ def backup_postgres(database_url: str, output_dir: Path, label: str) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     target = output_dir / f"{label}_{_timestamp()}.dump"
     parsed = make_url(database_url)
-    pg_url = parsed.set(drivername="postgresql").render_as_string(hide_password=False)
-    result = subprocess.run(
-        [pg_dump, "--format=custom", "--no-owner", "--no-acl", f"--file={target}", pg_url],
+    env = os.environ.copy()
+    if parsed.password:
+        env["PGPASSWORD"] = parsed.password
+    if parsed.host:
+        env["PGHOST"] = parsed.host
+    if parsed.port:
+        env["PGPORT"] = str(parsed.port)
+    if parsed.username:
+        env["PGUSER"] = parsed.username
+    if parsed.database:
+        env["PGDATABASE"] = parsed.database
+    result = subprocess.run(  # noqa: S603 - fixed binary from shutil.which with env-based auth
+        [pg_dump, "--format=custom", "--no-owner", "--no-acl", f"--file={target}"],
+        env=env,
         capture_output=True,
         text=True,
         check=False,

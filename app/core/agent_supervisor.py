@@ -4,7 +4,6 @@ import importlib
 import json
 import logging
 import os
-import random
 import re
 import secrets
 from time import perf_counter
@@ -283,7 +282,7 @@ class ClinicAgentSupervisor:
             if not retry:
                 break
             backoff_seconds = min(0.2 * (2 ** (attempt - 1)), 2.0)
-            await asyncio.sleep(backoff_seconds + random.random() * backoff_seconds * 0.25)
+            await asyncio.sleep(backoff_seconds + (secrets.randbelow(1000) / 1000.0) * backoff_seconds * 0.25)
 
         return AgentExecutionResult(
             agent_name=agent_name,

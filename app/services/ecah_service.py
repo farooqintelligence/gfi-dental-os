@@ -281,6 +281,11 @@ class ECAHMultiAgentMesh:
                 "immediate_safety_warning": "This demo output is not medical advice or an emergency assessment.",
             }
 
+        if not external_ai_egress_enabled():
+            raise GeminiServiceError(
+                "External AI data egress is disabled; enable it only after reviewing provider requirements."
+            )
+
         prompt = (
             "You are the ECAH Emergency Dental Triage AI Agent for GFI Dental OS.\n"
             "Assess reported patient symptoms with strict clinical urgency and triage standards.\n"
@@ -412,6 +417,11 @@ class ECAHMultiAgentMesh:
                 "audit_findings": ["No compliance audit was performed in local demo mode."],
                 "remediation_actions": ["Use a qualified privacy professional for a real compliance review."],
             }
+
+        if not external_ai_egress_enabled():
+            raise GeminiServiceError(
+                "External AI data egress is disabled; enable it only after reviewing provider requirements."
+            )
 
         prompt = (
             "You are the ECAH Healthcare Compliance & Privacy Audit Agent for GFI Dental OS.\n"

@@ -12,6 +12,7 @@ from app.schemas.schemas import TokenData
 from app.services.security_audit import record_security_event
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+ALLOWED_JWT_KIND = "access"
 
 CLINIC_ADMIN_ROLES = frozenset({"SUPER_ADMIN", "TENANT_ADMIN", "CLINIC_ADMIN"})
 CLINICAL_WRITE_ROLES = CLINIC_ADMIN_ROLES | {"DENTIST"}
@@ -37,8 +38,8 @@ def get_current_user(request: Request, token: str = Depends(oauth2_scheme), db: 
         role: str = payload.get("role")
         clinic_id = payload.get("clinic_id")
         jti = payload.get("jti")
-        token_type = payload.get("token_type", "access")
-        if email is None or clinic_id is None or token_type != "access":
+        token_type = payload.get("token_type", ALLOWED_JWT_KIND)
+        if email is None or clinic_id is None or token_type != ALLOWED_JWT_KIND:
             raise credentials_exception
         token_data = TokenData(email=email, role=role, clinic_id=clinic_id, jti=jti, token_type=token_type)
     except InvalidTokenError:
