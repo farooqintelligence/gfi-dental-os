@@ -14,7 +14,7 @@ class TenantEnterprise(Base):
     __tablename__ = "tenant_enterprises"
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False, index=True)
+    name = Column(String(255), nullable=False, unique=True, index=True)
     region = Column(String(100), nullable=False)
     compliance_framework = Column(String(100), nullable=False, default="HIPAA_DPDP")
     created_at = Column(DateTime, default=_utc_now, nullable=False)

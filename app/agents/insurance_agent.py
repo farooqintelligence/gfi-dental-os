@@ -1,3 +1,4 @@
+from decimal import Decimal
 import json
 import re
 from uuid import uuid4
@@ -16,7 +17,7 @@ CDT_CODE_PATTERN = re.compile(r"^D\d{4}$")
 
 class PreAuthAssessment(BaseModel):
     ada_codes: list[str] = Field(min_length=1, max_length=20)
-    estimated_coverage: float = Field(ge=0, allow_inf_nan=False)
+    estimated_coverage: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     justification: str = Field(min_length=1, max_length=2000)
 
 
@@ -52,7 +53,7 @@ class InsurancePreAuthAgent:
             raise LLMServiceError("Pre-authorization assessment is invalid") from exc
         if (
             any(not CDT_CODE_PATTERN.fullmatch(code) for code in assessment.ada_codes)
-            or assessment.estimated_coverage > float(plan.cost)
+            or assessment.estimated_coverage > Decimal(plan.cost)
             or not assessment.justification.strip()
         ):
             raise LLMServiceError("Pre-authorization assessment is outside allowed bounds")
@@ -61,7 +62,7 @@ class InsurancePreAuthAgent:
             "draft_id": str(uuid4()),
             "status": "Drafted",
             "ada_codes": assessment.ada_codes,
-            "estimated_coverage": assessment.estimated_coverage,
+            "estimated_coverage": str(assessment.estimated_coverage.quantize(Decimal("0.01"))),
             "coverage_is_estimate": True,
             "justification": assessment.justification,
         }

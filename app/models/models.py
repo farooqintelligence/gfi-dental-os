@@ -1,5 +1,5 @@
 from enum import Enum
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Text, UniqueConstraint, Enum as SQLAlchemyEnum, Numeric, Boolean
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text, UniqueConstraint, Enum as SQLAlchemyEnum, Numeric, Boolean
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.core.database import Base
@@ -120,7 +120,10 @@ class Patient(Base):
     treatments = relationship("TreatmentPlan", back_populates="patient", cascade="all, delete-orphan")
     clinic = relationship("Clinic", back_populates="patients")
 
-    __table_args__ = (UniqueConstraint("clinic_id", "phone", name="uq_patient_clinic_phone"),)
+    __table_args__ = (
+        UniqueConstraint("clinic_id", "phone", name="uq_patient_clinic_phone"),
+        UniqueConstraint("id", "clinic_id", name="uq_patients_id_clinic"),
+    )
 
 class Appointment(Base):
     __tablename__ = "appointments"
@@ -137,6 +140,10 @@ class Appointment(Base):
     patient = relationship("Patient", back_populates="appointments")
     clinic = relationship("Clinic", back_populates="appointments")
 
+    __table_args__ = (
+        UniqueConstraint("id", "clinic_id", name="uq_appointments_id_clinic"),
+    )
+
 class TreatmentPlan(Base):
     __tablename__ = "treatment_plans"
 
@@ -145,12 +152,16 @@ class TreatmentPlan(Base):
     patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
     diagnosis = Column(String, nullable=False)
     procedure_name = Column(String, nullable=False)
-    cost = Column(Float, nullable=False)
+    cost = Column(Numeric(12, 2), nullable=False)
     status = Column(String, default="Proposed", index=True)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
 
     patient = relationship("Patient", back_populates="treatments")
     clinic = relationship("Clinic", back_populates="treatments")
+
+    __table_args__ = (
+        UniqueConstraint("id", "clinic_id", name="uq_treatment_plans_id_clinic"),
+    )
 
 
 class TelephonyCall(Base):
@@ -361,3 +372,25 @@ class ClinicalAudit(Base):
     safety_status = Column(String, nullable=False, index=True)
     audit_notes = Column(Text, nullable=False)
     created_at = Column(DateTime, default=utc_now)
+
+
+class OutboxEvent(Base):
+    """Transactional outbox row committed atomically with domain mutations."""
+    __tablename__ = "outbox_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
+    event_type = Column(String(120), nullable=False, index=True)
+    aggregate_type = Column(String(80), nullable=False, index=True)
+    aggregate_id = Column(String(120), nullable=False)
+    idempotency_key = Column(String(120), nullable=False)
+    payload_json = Column(Text, nullable=False, default="{}")
+    status = Column(String(24), nullable=False, default="pending", index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    available_at = Column(DateTime, nullable=False, default=utc_now, index=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
+    published_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("clinic_id", "idempotency_key", name="uq_outbox_clinic_idempotency_key"),
+    )

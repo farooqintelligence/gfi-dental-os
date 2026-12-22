@@ -1,5 +1,6 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional
 
 # --- User Schemas ---
@@ -97,7 +98,14 @@ class TreatmentPlanCreate(BaseModel):
     patient_id: int = Field(gt=0)
     diagnosis: str = Field(min_length=1, max_length=4000)
     procedure_name: str = Field(min_length=1, max_length=200)
-    cost: float = Field(ge=0, le=100000000)
+    cost: Decimal = Field(ge=0, le=Decimal("9999999999.99"), max_digits=12, decimal_places=2)
+
+    @field_validator("cost")
+    @classmethod
+    def validate_finite_cost(cls, value: Decimal) -> Decimal:
+        if not value.is_finite():
+            raise ValueError("cost must be a finite currency amount")
+        return value.quantize(Decimal("0.01"))
 
 class TreatmentPlanResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -107,5 +115,5 @@ class TreatmentPlanResponse(BaseModel):
     patient_id: int
     diagnosis: str
     procedure_name: str
-    cost: float
+    cost: Decimal
     status: str
