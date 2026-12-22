@@ -1,0 +1,15 @@
+# Default repository ownership
+* @farooqintelligence
+
+# Security, auth, multi-tenant isolation, and database migrations
+/app/core/ @farooqintelligence
+/app/api/v1/auth.py @farooqintelligence
+/app/api/v1/deps.py @farooqintelligence
+/app/api/v1/license_reviews.py @farooqintelligence
+/app/api/v1/enterprise.py @farooqintelligence
+/app/api/v1/audit_logs.py @farooqintelligence
+/app/models/ @farooqintelligence
+/alembic/ @farooqintelligence
+/frontend/app/api/backend/ @farooqintelligence
+/SECURITY.md @farooqintelligence
+/.github/workflows/ @farooqintelligence

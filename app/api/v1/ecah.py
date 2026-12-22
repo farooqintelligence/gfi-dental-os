@@ -10,8 +10,11 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from app.core.database import get_db
 from app.services.ai_service import GeminiServiceError
+from app.services.audit_log import persist_audit_event
 from app.services.ecah_service import ecah_mesh
 from app.api.v1.deps import verify_active_clinic_user, verify_active_dentist
 from app.models.models import User
@@ -75,6 +78,7 @@ class ECAHResponse(BaseModel):
 )
 async def execute_mesh(
     request: ECAHRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(verify_active_dentist),
 ):
     try:
@@ -95,6 +99,14 @@ async def execute_mesh(
             detail=output.get("error", "Invalid workflow_type specified."),
         )
 
+    persist_audit_event(
+        db,
+        actor_id=current_user.id,
+        clinic_id=current_user.clinic_id,
+        action="ecah.mesh.executed",
+        entity_type="ecah_workflow",
+        metadata={"workflow_type": output.get("workflow_type", request.workflow_type), "status": output.get("status", "success")},
+    )
     return ECAHResponse(
         status=output.get("status", "success"),
         workflow_type=output.get("workflow_type", request.workflow_type),
@@ -112,16 +124,26 @@ async def execute_mesh(
 )
 async def emergency_triage(
     request: ECAHTriageRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(verify_active_dentist),
 ):
     try:
-        return await ecah_mesh.run_emergency_triage_agent(request.symptoms)
+        result = await ecah_mesh.run_emergency_triage_agent(request.symptoms)
     except GeminiServiceError as exc:
         logger.warning("ECAH triage request failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="ECAH AI service is unavailable; verify egress and provider configuration.",
         ) from exc
+    persist_audit_event(
+        db,
+        actor_id=current_user.id,
+        clinic_id=current_user.clinic_id,
+        action="ecah.triage.executed",
+        entity_type="ecah_workflow",
+        metadata={"triage_level": result.get("triage_level")},
+    )
+    return result
 
 
 @router.post(
@@ -131,16 +153,26 @@ async def emergency_triage(
 )
 async def compliance_audit(
     request: ECAHAuditRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(verify_active_dentist),
 ):
     try:
-        return await ecah_mesh.run_compliance_audit_agent(request.clinical_notes)
+        result = await ecah_mesh.run_compliance_audit_agent(request.clinical_notes)
     except GeminiServiceError as exc:
         logger.warning("ECAH audit request failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="ECAH AI service is unavailable; verify egress and provider configuration.",
         ) from exc
+    persist_audit_event(
+        db,
+        actor_id=current_user.id,
+        clinic_id=current_user.clinic_id,
+        action="ecah.compliance_audit.executed",
+        entity_type="ecah_workflow",
+        metadata={"compliance_status": result.get("compliance_status")},
+    )
+    return result
 
 
 @router.get(

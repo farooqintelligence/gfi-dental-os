@@ -11,6 +11,11 @@ from sqlalchemy.orm import Session
 from app.models.models import IdempotencyRecord
 
 logger = logging.getLogger(__name__)
+# NOTE (Phase 2 financial-ledger prerequisite):
+# IdempotencyRecord prevents duplicate mutation attempts, but does not yet provide
+# response-body replay or a transactional outbox. Before implementing double-entry
+# billing/GL, payer EDI, or supplier ordering, add an `outbox_events` table committed
+# in the same transaction as domain mutations (see docs/architecture/db-baseline-plan.md).
 STALE_PROCESSING_AFTER = timedelta(minutes=10)
 
 

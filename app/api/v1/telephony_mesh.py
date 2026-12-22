@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -14,12 +14,14 @@ from app.api.v1.deps import verify_active_dentist
 from app.core.database import get_db
 from app.models.models import Clinic, TelephonyCall, User, VerificationStatus
 from app.services.ai_service import GeminiServiceError, process_inbound_call
+from app.services.audit_log import record_audit_event
 from app.services.idempotency import (
     mark_idempotency_complete,
     mark_idempotency_failed,
     request_digest,
     reserve_idempotency,
 )
+from app.services.security_audit import record_security_event
 
 router = APIRouter(prefix="/api/v1/telephony", tags=["Clinic Telephony"])
 logger = logging.getLogger(__name__)
@@ -67,6 +69,7 @@ def get_telephony_calls(
 @router.post("/inbound-call-handler", response_model=TelephonyWebhookResponse)
 async def handle_inbound_call(
     data: TelephonyWebhookRequest,
+    request: Request,
     db: Session = Depends(get_db),
     webhook_secret: str | None = Header(default=None, alias="X-Telephony-Webhook-Secret"),
     idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=36, max_length=36),
@@ -78,6 +81,7 @@ async def handle_inbound_call(
             detail="Telephony webhook is not configured",
         )
     if webhook_secret is None or not hmac.compare_digest(webhook_secret, configured_secret):
+        record_security_event(db, request, "TELEPHONY_WEBHOOK_AUTH_FAILED", None)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid telephony webhook credentials",
@@ -135,6 +139,15 @@ async def handle_inbound_call(
     call_event.status = "processed"
     call_event.intent = response["intent"]
     call_event.processing_ms = latency_ms
+    record_audit_event(
+        db,
+        actor_id=None,
+        clinic_id=clinic.id,
+        action="telephony.call.processed",
+        entity_type="telephony_call",
+        entity_id=call_event.id,
+        metadata={"intent": response["intent"], "latency_ms": latency_ms},
+    )
     mark_idempotency_complete(idempotency_record)
     db.commit()
     return TelephonyWebhookResponse(

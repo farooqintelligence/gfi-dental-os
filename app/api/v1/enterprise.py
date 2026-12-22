@@ -19,6 +19,7 @@ from app.schemas.enterprise_saas import (
 )
 from app.api.v1.deps import verify_active_clinic_user
 from app.models.models import User
+from app.services.audit_log import record_audit_event
 
 router = APIRouter(
     prefix="/api/v1/enterprise",
@@ -94,6 +95,15 @@ def register_tenant(
         )
         db.add(contract_obj)
 
+    record_audit_event(
+        db,
+        actor_id=current_user.id,
+        clinic_id=current_user.clinic_id,
+        action="enterprise.tenant.created",
+        entity_type="tenant_enterprise",
+        entity_id=tenant_obj.id,
+        metadata={"region": tenant_obj.region, "framework": tenant_obj.compliance_framework},
+    )
     db.commit()
     db.refresh(tenant_obj)
 
@@ -200,6 +210,16 @@ def add_contract(
         created_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(contract_obj)
+    db.flush()
+    record_audit_event(
+        db,
+        actor_id=current_user.id,
+        clinic_id=current_user.clinic_id,
+        action="enterprise.contract.created",
+        entity_type="enterprise_contract",
+        entity_id=contract_obj.id,
+        metadata={"tenant_id": tenant_id, "status": contract_obj.status},
+    )
     db.commit()
     db.refresh(contract_obj)
     return contract_obj

@@ -1,5 +1,6 @@
 # GFI Dental OS
 
+![CI](https://github.com/farooqintelligence/gfi-dental-os/actions/workflows/ci.yml/badge.svg)
 ![Status](https://img.shields.io/badge/status-advanced%20prototype-orange)
 ![Backend](https://img.shields.io/badge/backend-FastAPI%20%7C%20Python%203.11-009688)
 ![Frontend](https://img.shields.io/badge/frontend-Next.js%2016%20%7C%20React%2019-000000)
@@ -99,8 +100,8 @@ gfi-dental-os/
 │   └── lib/                    # Typed API client and encrypted offline fleet sync helper
 ├── alembic/                    # Alembic config and migrations (env.py binds core + enterprise metadata)
 ├── docs/                       # Architecture, workforce, DB recovery docs, and UI preview
-├── scripts/                    # Quickstart, dev, seed, test, and DB backup utilities (backup_db.py)
-├── tests/                      # Pytest suite (113 tests: security, auth lifecycle, egress, agent evals, workforce)
+├── scripts/                    # Quickstart, dev, seed, test, DB backup, and manual/ smoke scripts
+├── tests/                      # Pytest suite (117 tests: security, auth lifecycle, egress, agent evals, workforce)
 ├── .dockerignore               # Excludes secrets, DBs, VCS, and build artifacts from Docker context
 ├── .env.example                # Environment variable template (zero secrets)
 ├── Dockerfile                  # Non-root Python 3.11 container with HEALTHCHECK (port 10000 / $PORT)
@@ -119,7 +120,7 @@ gfi-dental-os/
 Prerequisites: **Python 3.11+** and **Node.js 20+**.
 
 ```bash
-git clone https://github.com/supportgfidental/gfi-dental-os.git
+git clone https://github.com/farooqintelligence/gfi-dental-os.git
 cd gfi-dental-os
 npm run quickstart
 ```
@@ -185,7 +186,7 @@ Latest verified suite results:
 ```bash
 npm run lint                                    # Passed: 0 errors, 0 warnings
 npm run typecheck                               # Passed: 0 errors (tsc --noEmit)
-npm test                                        # Passed: 113 passed, 1 warning (Starlette httpx2 deprecation)
+npm test                                        # Passed: 117 passed, 1 warning (Starlette httpx2 deprecation)
 npm run build --prefix frontend -- --webpack    # Passed: all 8 routes built cleanly
 ```
 

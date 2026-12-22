@@ -1,3 +1,5 @@
+import json
+import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -31,6 +33,33 @@ from app.workforce.task_ledger import (
 
 
 router = APIRouter(prefix="/api/v1/workforce", tags=["Agent Workforce"])
+logger = logging.getLogger(__name__)
+
+
+def _audit_workforce_event(
+    *,
+    actor: User,
+    action: str,
+    entity_type: str,
+    entity_id: int | str,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Emit structured PHI-safe audit telemetry without coupling to the Dental DB."""
+    logger.info(
+        json.dumps(
+            {
+                "event": "workforce_audit",
+                "clinic_id": actor.clinic_id,
+                "actor_id": actor.id,
+                "action": action,
+                "entity_type": entity_type,
+                "entity_id": str(entity_id),
+                "metadata": metadata or {},
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    )
 
 
 class AgentCreateRequest(BaseModel):
@@ -226,6 +255,13 @@ def create_agent_endpoint(
         raise HTTPException(status_code=status_code, detail=str(error)) from error
     _commit_or_conflict(database)
     database.refresh(agent)
+    _audit_workforce_event(
+        actor=current_user,
+        action="workforce.agent.created",
+        entity_type="workforce_agent",
+        entity_id=agent.id,
+        metadata={"agent_key": agent.agent_key},
+    )
     return agent
 
 
@@ -261,6 +297,13 @@ def update_agent_enabled(
         raise HTTPException(status_code=404, detail="Agent not found") from error
     _commit_or_conflict(database)
     database.refresh(agent)
+    _audit_workforce_event(
+        actor=current_user,
+        action="workforce.agent.updated",
+        entity_type="workforce_agent",
+        entity_id=agent.id,
+        metadata={"is_enabled": agent.is_enabled},
+    )
     return agent
 
 
@@ -291,6 +334,13 @@ def grant_agent_permission_endpoint(
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     _commit_or_conflict(database)
+    _audit_workforce_event(
+        actor=current_user,
+        action="workforce.permission.granted",
+        entity_type="workforce_agent",
+        entity_id=agent_id,
+        metadata={"permission": grant.permission, "requires_approval": grant.requires_approval},
+    )
     return {
         "agent_id": grant.agent_id,
         "permission": grant.permission,
@@ -325,6 +375,13 @@ def revoke_agent_permission_endpoint(
             detail="Agent permission not found",
         ) from error
     _commit_or_conflict(database)
+    _audit_workforce_event(
+        actor=current_user,
+        action="workforce.permission.revoked",
+        entity_type="workforce_agent",
+        entity_id=agent_id,
+        metadata={"permission": grant.permission},
+    )
     return {"agent_id": grant.agent_id, "permission": grant.permission, "is_granted": False}
 
 
@@ -349,6 +406,13 @@ def create_task_endpoint(
         raise HTTPException(status_code=422, detail=str(error)) from error
     _commit_or_conflict(database)
     database.refresh(task)
+    _audit_workforce_event(
+        actor=current_user,
+        action="workforce.task.created",
+        entity_type="workforce_task",
+        entity_id=task.id,
+        metadata={"agent_id": task.agent_id, "handler_key": task.handler_key},
+    )
     return task
 
 
@@ -424,6 +488,13 @@ def decide_task_approval_endpoint(
         raise HTTPException(status_code=409, detail=str(error)) from error
     _commit_or_conflict(database)
     database.refresh(approval)
+    _audit_workforce_event(
+        actor=current_user,
+        action="workforce.approval.decided",
+        entity_type="workforce_task",
+        entity_id=task_id,
+        metadata={"permission": approval.permission, "status": approval.status},
+    )
     return approval
 
 
@@ -463,4 +534,11 @@ def cancel_task_endpoint(
         raise HTTPException(status_code=409, detail=str(error)) from error
     _commit_or_conflict(database)
     database.refresh(task)
+    _audit_workforce_event(
+        actor=current_user,
+        action="workforce.task.cancelled",
+        entity_type="workforce_task",
+        entity_id=task.id,
+        metadata={"status": task.status},
+    )
     return task
