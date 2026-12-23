@@ -153,7 +153,7 @@ class AgentGraphTests(unittest.TestCase):
         self.user_a = User(
             email="clinician-a@example.test",
             full_name="Test Clinician A",
-            hashed_password="hashed-test-password",
+            hashed_password="hashed-test-password",  # noqa: S106
             role="DENTIST",
             clinic_id=self.clinic_a.id,
             verification_status=VerificationStatus.VERIFIED,
@@ -161,7 +161,7 @@ class AgentGraphTests(unittest.TestCase):
         self.user_b = User(
             email="clinician-b@example.test",
             full_name="Test Clinician B",
-            hashed_password="hashed-test-password",
+            hashed_password="hashed-test-password",  # noqa: S106
             role="DENTIST",
             clinic_id=self.clinic_b.id,
             verification_status=VerificationStatus.VERIFIED,
