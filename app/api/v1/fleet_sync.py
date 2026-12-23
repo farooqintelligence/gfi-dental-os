@@ -4,7 +4,7 @@ import json
 import logging
 import math
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -194,7 +194,10 @@ def _apply_changes(entity: object, transaction: FleetSyncTransaction, now: datet
             value = values["cost"]
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
                 raise ValueError("cost must be a finite non-negative number")
-            entity.cost = float(value)
+            decimal_cost = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if decimal_cost > Decimal("9999999999.99"):
+                raise ValueError("cost exceeds supported currency maximum")
+            entity.cost = decimal_cost
         if "status" in values:
             if not isinstance(values["status"], str) or not values["status"].strip():
                 raise ValueError("status must be a non-empty string")

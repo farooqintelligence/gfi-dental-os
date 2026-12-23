@@ -1,7 +1,7 @@
 import os
 
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 from app.core.config import get_database_url
 
@@ -32,6 +32,26 @@ if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+def set_postgres_tenant_context(db: Session, clinic_id: int) -> None:
+    """Bind the transaction-local PostgreSQL RLS tenant setting (`app.current_clinic_id`).
+
+    Uses parameterized ``set_config(..., is_local=true)`` (equivalent to ``SET LOCAL``,
+    resetting automatically on commit/rollback) with zero string interpolation.
+    Safely performs no action on non-PostgreSQL backends such as local SQLite.
+    """
+    if isinstance(clinic_id, bool) or not isinstance(clinic_id, int) or clinic_id <= 0:
+        raise ValueError("clinic_id must be a positive integer")
+
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+
+    db.execute(
+        text("SELECT set_config('app.current_clinic_id', :clinic_id, true)"),
+        {"clinic_id": str(clinic_id)},
+    )
 
 
 def get_db():

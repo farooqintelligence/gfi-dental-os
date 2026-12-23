@@ -1,3 +1,4 @@
+from decimal import Decimal
 import json
 
 from pydantic import BaseModel, Field, StrictInt, ValidationError
@@ -12,7 +13,7 @@ from app.services.llm import (
 
 class InventoryAssessment(BaseModel):
     supplier_name: str = Field(min_length=1, max_length=200)
-    total_cost: float = Field(ge=0, le=9_999_999_999.99, allow_inf_nan=False)
+    total_cost: Decimal = Field(ge=0, le=Decimal("9999999999.99"), max_digits=12, decimal_places=2)
     reorder_quantities: dict[str, StrictInt]
 
 class InventoryAgent:
