@@ -4,8 +4,8 @@
 ![Status](https://img.shields.io/badge/status-advanced%20prototype-orange)
 ![Backend](https://img.shields.io/badge/backend-FastAPI%20%7C%20Python%203.11-009688)
 ![Frontend](https://img.shields.io/badge/frontend-Next.js%2016%20%7C%20React%2019-000000)
-![AI](https://img.shields.io/badge/AI-Gemini%202.5%20Flash%20%7C%20Multi--Agent-4285F4)
-![Database](https://img.shields.io/badge/DB-PostgreSQL%20%2F%20SQLite%20%7C%20Alembic-336791)
+![AI](https://img.shields.io/badge/AI-Gemini%202.5%20Flash%20%7C%20LangGraph-4285F4)
+![Database](https://img.shields.io/badge/DB-PostgreSQL%20%2B%20pgvector%20%7C%20SQLite-336791)
 
 **GFI Dental OS** is a multi-tenant, multi-agent AI operating system prototype for dental clinics and DSO (Dental Service Organization) groups. It pairs a **Next.js 16 (App Router) dashboard and same-origin BFF** with an **async FastAPI backend**, **SQLAlchemy + Alembic persistence**, **server-enforced `clinic_id` tenant isolation**, **RBAC**, and **structured Gemini-powered clinical/operational agent workflows**.
 
@@ -45,9 +45,31 @@ flowchart LR
 
     Orchestrator --> Gemini["Gemini 2.5 Flash API (Opt-In Egress Gate)"]
     Orchestrator --> Redis["Redis (AES-GCM Context + Circuit Breakers)"]
-    Domain --> DB[("Supabase / PostgreSQL (SQLite Local Dev) + Alembic")]
+    Domain --> DB[("PostgreSQL + pgvector (SQLite Local Dev) + Alembic + RLS")]
     Domain --> Audit --> DB
     RBAC --> Workforce["Agent Workforce Ledger (Isolated SQLite DB)"]
+```
+
+### LangGraph Corrective-RAG Flow (`POST /api/v1/agents/ask`)
+
+```mermaid
+flowchart TD
+    Start["START (JWT-derived clinic_id & user_id)"] --> Router["router_node (intent & safety gate)"]
+    Router -->|"out_of_scope / diagnosis"| Refuse["refuse_node (safe refusal)"]
+    Router -->|"policy / billing / triage SOP"| Retrieve["retrieve_node (pgvector <=> / tenant RLS)"]
+    Retrieve -->|"provider error"| Escalate["escalate_node (safe abstention, no web search)"]
+    Retrieve --> Grade["grade_node (structured relevance check)"]
+    Grade -->|"provider error"| Escalate
+    Grade -->|"relevant"| Generate["generate_node (cited [doc:chunk] + disclaimer)"]
+    Grade -->|"not relevant & retry_count < 1"| Rewrite["rewrite_node (retry_count += 1)"]
+    Rewrite -->|"provider error"| Escalate
+    Rewrite --> Retrieve
+    Grade -->|"not relevant & retry_count >= 1"| Escalate
+    Generate -->|"provider error"| Escalate
+    Generate --> Outbox["persist_outbox_node (PHI-safe outbox_events)"]
+    Escalate --> Outbox
+    Refuse --> Outbox
+    Outbox --> EndNode["END"]
 ```
 
 ### Key Architectural Decisions
@@ -101,7 +123,7 @@ gfi-dental-os/
 ├── alembic/                    # Alembic config and migrations (env.py binds core + enterprise metadata)
 ├── docs/                       # Architecture, workforce, DB recovery docs, and UI preview
 ├── scripts/                    # Quickstart, dev, seed, test, DB backup, and manual/ smoke scripts
-├── tests/                      # Pytest suite (117 tests: security, auth lifecycle, egress, agent evals, workforce)
+├── tests/                      # Pytest suite (141 passing offline tests (1 skipped Postgres gate): security, auth lifecycle, egress, RAG, LangGraph, workforce)
 ├── .dockerignore               # Excludes secrets, DBs, VCS, and build artifacts from Docker context
 ├── .env.example                # Environment variable template (zero secrets)
 ├── Dockerfile                  # Non-root Python 3.11 container with HEALTHCHECK (port 10000 / $PORT)
@@ -169,40 +191,42 @@ For staging/production deployments (e.g., Render + Supabase/PostgreSQL):
 
 ### 3. Database Migrations (Alembic)
 
-`alembic/env.py` reads `DATABASE_URL` strictly from the environment (no credentials in `alembic.ini`) and exposes both core and enterprise SQLAlchemy metadata:
+`alembic/env.py` reads `DATABASE_URL` strictly from the environment (no credentials in `alembic.ini`), normalizes `postgres://` and `postgresql://` URLs to `postgresql+psycopg://`, escapes `%`-encoded passwords safely, and exposes core + enterprise + RAG metadata:
 
 ```bash
-alembic upgrade head
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m alembic upgrade head --sql   # Offline DDL preview
 ```
 
-> **Note:** The initial Alembic revision adds the `audit_logs` table and is not a full baseline migration for pre-existing schemas. Verify migration history before running against an existing database.
+Migration chain: `20260101_baseline_core` → `20260201_add_audit_logs` → `20261222_phase1b_outbox_and_rls` → `20261223_phase1c_rag_pgvector_rls`.
+
+> **Note:** On PostgreSQL, `ENABLE`/`FORCE ROW LEVEL SECURITY` policies require connecting FastAPI as a non-owner, `NOBYPASSRLS` application role (separate from the migration owner role). Do not run migrations against live databases without backup and review.
 
 ---
 
 ## Verification & Quality Checks
 
-Latest verified suite results:
+Run checks locally (pytest is isolated from `.env` and blocks live remote DB access via `tests/conftest.py`):
 
 ```bash
-npm run lint                                    # Passed: 0 errors, 0 warnings
-npm run typecheck                               # Passed: 0 errors (tsc --noEmit)
-npm test                                        # Passed: 117 passed, 1 warning (Starlette httpx2 deprecation)
-npm run build --prefix frontend -- --webpack    # Passed: all 8 routes built cleanly
+.\.venv\Scripts\python.exe -m pytest            # Backend isolated unit & integration suite
+npm run lint                                    # Frontend ESLint
+npm run typecheck                               # Frontend TypeScript check (tsc --noEmit)
+npm run build --prefix frontend -- --webpack    # Production Next.js build (--webpack on Windows)
 ```
-
-*(Note: default Turbopack `next build` hit a local Windows PostCSS loopback restriction `EACCES`; `--webpack` builds cleanly.)*
 
 ---
 
-## Honest Prototype Limitations
+## Verified Capabilities vs. Production Roadmap
 
-To keep engineering claims transparent:
-- **Rate limiting:** Implemented as an in-memory per-process sliding window; multi-replica production deployments should move counters to Redis.
-- **Refresh-token concurrency:** The browser BFF does not auto-retry `401` responses with `/auth/refresh` (it clears cookies on `401`), so concurrent browser requests do not trigger false replay revocations today. Direct API clients calling `POST /api/v1/auth/refresh` concurrently with the same token *will* trigger family-wide `REFRESH_TOKEN_REPLAY_DETECTED` revocation because no grace window or single-flight lock exists yet.
-- **Database baseline & column types:** The current Alembic revision only creates `audit_logs` (not a full baseline for fresh PostgreSQL deployments), and `TreatmentPlan.cost` remains `Float` (deferred to the PostgreSQL baseline migration to match `Numeric(12, 2)` on `ClaimsAuditLog` and `PurchaseOrder`).
-- **Audit & CRUD scope:** Core, auth, agents, clinical, treatments, and license review paths are audited; full coverage across `enterprise.py`, `workforce.py`, direct `ecah.py` routes, and full update/delete/scheduling conflict workflows remain planned work.
-- **Advisory-only AI workflows:** Insurance, retention, inventory, and claims outputs are **draft/advisory only**; no real payer submissions, patient messages, supplier orders, tool-calling receptionist actions, or RAG pipelines are active.
-- **Historical exposure:** Historical Git cleanup and database credential rotation caveats are documented transparently in [SECURITY.md](./SECURITY.md).
+| Area | Verified in This Repo | Production Roadmap (Not Yet Implemented / Certified) |
+|---|---|---|
+| **Multi-Tenant Auth & BFF** | HS256 JWT with `jti` revocation, hashed refresh-token rotation + replay detection, Next.js `HttpOnly` cookie BFF + CSRF validation | Distributed Redis rate limiter, refresh grace window for concurrent direct-API callers, SSO/OIDC & MFA |
+| **Database & Tenant Isolation** | Full Alembic baseline, `Numeric(12, 2)` money precision (`TreatmentPlan.cost`), transactional `outbox_events`, PostgreSQL `ENABLE`/`FORCE RLS` policies using `app.current_clinic_id` | Non-owner `NOBYPASSRLS` runtime role provisioning, automated backup restore drills, live Postgres integration CI |
+| **Tenant-Scoped RAG** | `rag_documents` & `rag_chunks` with `pgvector` (`public` schema `vector(N)`) + RLS, SQLite offline fallback, SHA-256 dedup, configurable `EMBEDDING_MODEL` & `EMBEDDING_DIM`, synthetic SOP docs | Automated document upload/re-indexing pipeline, HNSW/IVFFlat index tuning, human-curated clinical knowledge governance |
+| **LangGraph Orchestration** | `StateGraph` corrective-RAG loop (`router -> retrieve -> grade -> generate / rewrite max 1 / escalate / refuse`), `POST /api/v1/agents/ask` with JWT-only `clinic_id`, PHI-safe `outbox_events` persistence, offline evals | Background outbox publisher worker, streaming UI panel, live online LLM-judge evals & observability tracing |
+| **Clinical & Operational Agents** | Draft/advisory-only ECAH sweep, claims pre-audit, retention/inventory/audit routes, opt-in AI egress gate (`ALLOW_EXTERNAL_AI_DATA_EGRESS=false` default) | Live payer clearinghouse submission, real appointment booking/messaging with human approval workflows |
+| **Compliance & Operations** | PHI-safe structured logging, `X-Request-ID`, OWASP headers, isolated pytest suite | Independent security penetration testing, legal/BAA review, HIPAA/DPDP readiness assessment (no certifications claimed) |
 
 ---
 

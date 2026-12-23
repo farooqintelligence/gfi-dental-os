@@ -8,20 +8,99 @@ from datetime import datetime, timezone
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.api.v1.deps import verify_active_dentist
+from app.api.v1.deps import verify_active_clinic_user, verify_active_dentist
 from app.models.models import User
+from app.agents.graph import AgentLLMAdapter, GeminiAgentLLMAdapter, run_agent_graph
 from app.agents.insurance_agent import InsurancePreAuthAgent
 from app.agents.retention_agent import RetentionAgent
 from app.agents.inventory_agent import InventoryAgent
 from app.agents.audit_agent import ClinicalAuditAgent
+from app.rag.ingest import EmbeddingAdapter, GeminiEmbeddingAdapter
 from app.services.audit_log import persist_audit_event
 
 logger = logging.getLogger("gfi.agents")
 
 router = APIRouter(prefix="/agents", tags=["Agents"])
+
+
+class AgentAskRequest(BaseModel):
+    """Request payload for corrective-RAG clinic Q&A.
+
+    ``clinic_id`` is intentionally ignored even if a client supplies it; tenancy
+    is derived solely from the authenticated JWT principal.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    question: str = Field(..., min_length=1, max_length=2000)
+
+
+class AgentCitation(BaseModel):
+    document_id: int
+    chunk_id: int
+    citation: str
+    source: str
+    title: str
+    version: str
+    score: float
+
+
+class AgentAskResponse(BaseModel):
+    decision: str
+    answer: str
+    citations: list[AgentCitation]
+    retry_count: int
+    intent: str
+    trace_id: str
+
+
+def get_agent_embedder() -> EmbeddingAdapter:
+    return GeminiEmbeddingAdapter()
+
+
+def get_agent_llm() -> AgentLLMAdapter:
+    return GeminiAgentLLMAdapter()
+
+
+@router.post("/ask", response_model=AgentAskResponse)
+def ask_clinic_agent(
+    payload: AgentAskRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(verify_active_clinic_user),
+    embedder: EmbeddingAdapter = Depends(get_agent_embedder),
+    llm: AgentLLMAdapter = Depends(get_agent_llm),
+):
+    """Run the tenant-scoped corrective-RAG LangGraph assistant."""
+    try:
+        state = run_agent_graph(
+            db=db,
+            clinic_id=current_user.clinic_id,
+            user_id=current_user.id,
+            question=payload.question,
+            embedder=embedder,
+            llm=llm,
+            commit=True,
+        )
+    except Exception as exc:
+        logger.error("Agent ask workflow failed (%s)", type(exc).__name__)
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="Assistant workflow is temporarily unavailable.",
+        ) from exc
+
+    return AgentAskResponse(
+        decision=state["decision"],
+        answer=state["draft_answer"],
+        citations=[AgentCitation(**c) for c in state.get("citations", [])],
+        retry_count=int(state.get("retry_count", 0)),
+        intent=state["intent"],
+        trace_id=state["trace_id"],
+    )
 
 # Singleton instances
 insurance_agent = InsurancePreAuthAgent()
