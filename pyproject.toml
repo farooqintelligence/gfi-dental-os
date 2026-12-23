@@ -5,3 +5,7 @@
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "postgres: marks tests that require TEST_DATABASE_URL pointing to PostgreSQL",
+]

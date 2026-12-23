@@ -12,12 +12,46 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from pgvector.sqlalchemy import Vector as PgVector
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
+from app.core.config import get_embedding_dim
 from app.core.database import Base
+
+
+class EmbeddingVector(TypeDecorator):
+    """Dialect-aware embedding column: pgvector ``vector(N)`` on Postgres, JSON on SQLite."""
+
+    impl = JSON
+    cache_ok = True
+
+    def __init__(self, dim: int | None = None):
+        super().__init__()
+        self.dim = dim if dim is not None else get_embedding_dim()
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(PgVector(self.dim))
+        return dialect.type_descriptor(JSON())
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        vec = [float(x) for x in value]
+        if len(vec) != self.dim:
+            raise ValueError(f"Expected embedding dimension {self.dim}, got {len(vec)}")
+        if dialect.name == "postgresql":
+            return vec
+        return vec
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        return [float(x) for x in value]
 
 
 def utc_now() -> datetime:
@@ -415,4 +449,57 @@ class OutboxEvent(Base):
         ),
         Index("ix_outbox_events_status_next_attempt_at", "status", "next_attempt_at"),
         Index("ix_outbox_events_clinic_id_created_at", "clinic_id", "created_at"),
+    )
+
+
+class RagDocument(Base):
+    """Tenant-scoped knowledge document metadata for clinical/SOP RAG."""
+
+    __tablename__ = "rag_documents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
+    source = Column(String(500), nullable=False)
+    doc_type = Column(String(80), nullable=False, default="sop", index=True)
+    version = Column(String(40), nullable=False, default="1.0")
+    title = Column(String(300), nullable=False)
+    content_hash = Column(String(64), nullable=False, index=True)
+    metadata_json = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False, default=dict)
+    created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
+    updated_at = Column(DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+
+    chunks = relationship("RagChunk", back_populates="document", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint("clinic_id", "content_hash", name="uq_rag_documents_clinic_content_hash"),
+        UniqueConstraint("id", "clinic_id", name="uq_rag_documents_id_clinic"),
+    )
+
+
+class RagChunk(Base):
+    """Tenant-scoped text chunk and vector embedding for RAG retrieval."""
+
+    __tablename__ = "rag_chunks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
+    document_id = Column(
+        Integer,
+        ForeignKey("rag_documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    chunk_index = Column(Integer, nullable=False)
+    content = Column(Text, nullable=False)
+    content_hash = Column(String(64), nullable=False, index=True)
+    token_count = Column(Integer, nullable=False, default=0)
+    metadata_json = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False, default=dict)
+    embedding = Column(EmbeddingVector(), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
+
+    document = relationship("RagDocument", back_populates="chunks")
+
+    __table_args__ = (
+        UniqueConstraint("clinic_id", "document_id", "chunk_index", name="uq_rag_chunks_clinic_doc_idx"),
+        Index("ix_rag_chunks_clinic_id_document_id", "clinic_id", "document_id"),
     )

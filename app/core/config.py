@@ -84,3 +84,23 @@ def development_database_initialization_requested() -> bool:
     if raw_value not in {"", *TRUE_VALUES, *FALSE_VALUES}:
         raise RuntimeError("GFI_INIT_DATABASE must be a boolean value")
     return raw_value in TRUE_VALUES
+
+
+def get_embedding_model() -> str:
+    """Return the configured Gemini embedding model name."""
+    model = os.environ.get("EMBEDDING_MODEL", "gemini-embedding-001").strip()
+    if not model:
+        raise RuntimeError("EMBEDDING_MODEL must not be empty")
+    return model
+
+
+def get_embedding_dim() -> int:
+    """Return the configured vector embedding dimension (default 768 for Gemini)."""
+    raw_dim = os.environ.get("EMBEDDING_DIM", "768").strip()
+    try:
+        dim = int(raw_dim)
+    except ValueError as exc:
+        raise RuntimeError("EMBEDDING_DIM must be a positive integer") from exc
+    if dim <= 0 or dim > 4096:
+        raise RuntimeError("EMBEDDING_DIM must be between 1 and 4096")
+    return dim

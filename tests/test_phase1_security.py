@@ -30,7 +30,7 @@ temporary_database_path = os.path.join(
 os.environ["DATABASE_URL"] = f"sqlite:///{temporary_database_path}"
 os.environ["GFI_INIT_DATABASE"] = "true"
 os.environ["GFI_SEED_DEMO_DATA"] = "false"
-os.environ["APP_ENV"] = "development"
+os.environ.setdefault("APP_ENV", "development")
 os.environ["CORS_ALLOWED_ORIGINS"] = "https://app.example.test"
 os.environ["JWT_SECRET_KEY"] = "phase1-unittest-secret-key-at-least-32-characters"
 
