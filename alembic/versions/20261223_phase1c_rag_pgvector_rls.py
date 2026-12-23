@@ -1,6 +1,6 @@
 """Add tenant-scoped RAG tables (rag_documents, rag_chunks) with pgvector and RLS.
 
-Revision ID: 20261223_phase1c_rag_pgvector_rls
+Revision ID: 20261223_phase1c_rag_rls
 Revises: 20261222_phase1b_outbox_and_rls
 Create Date: 2026-12-23
 
@@ -26,7 +26,7 @@ from sqlalchemy.dialects import postgresql
 from app.core.config import get_embedding_dim
 
 
-revision: str = "20261223_phase1c_rag_pgvector_rls"
+revision: str = "20261223_phase1c_rag_rls"
 down_revision: Union[str, None] = "20261222_phase1b_outbox_and_rls"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

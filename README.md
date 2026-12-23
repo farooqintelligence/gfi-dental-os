@@ -198,7 +198,7 @@ For staging/production deployments (e.g., Render + Supabase/PostgreSQL):
 .\.venv\Scripts\python.exe -m alembic upgrade head --sql   # Offline DDL preview
 ```
 
-Migration chain: `20260101_baseline_core` → `20260201_add_audit_logs` → `20261222_phase1b_outbox_and_rls` → `20261223_phase1c_rag_pgvector_rls`.
+Migration chain: `20260101_baseline_core` → `20260201_add_audit_logs` → `20261222_phase1b_outbox_and_rls` → `20261223_phase1c_rag_rls`.
 
 > **Note:** On PostgreSQL, `ENABLE`/`FORCE ROW LEVEL SECURITY` policies require connecting FastAPI as a non-owner, `NOBYPASSRLS` application role (separate from the migration owner role). Do not run migrations against live databases without backup and review.
 
