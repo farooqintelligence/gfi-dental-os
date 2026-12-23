@@ -2,8 +2,10 @@
 -- Mirrors alembic/versions/20261222_phase1b_outbox_and_rls.py
 --
 -- Requirements for effective enforcement:
---   1. The runtime application DB role MUST be non-superuser and non-owner
---      (or FORCE ROW LEVEL SECURITY ensures even table owners obey policies).
+--   1. Supabase's default `postgres` role typically has BYPASSRLS.
+--      Live production enforcement requires connecting FastAPI as a dedicated
+--      non-owner, NOBYPASSRLS application role (separate from the migration owner role).
+--      FORCE ROW LEVEL SECURITY ensures even table owners obey policies when not BYPASSRLS.
 --   2. Every authenticated clinic request transaction must call:
 --      SELECT set_config('app.current_clinic_id', '<clinic_id>', true);
 --      via app.core.database.set_postgres_tenant_context(db, clinic_id).

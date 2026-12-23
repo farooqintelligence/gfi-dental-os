@@ -163,6 +163,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["clinic_id"], ["clinics.id"]),
         sa.ForeignKeyConstraint(["patient_id"], ["patients.id"]),
         sa.PrimaryKeyConstraint("id"),
+        sa.CheckConstraint("cost >= 0", name="ck_treatment_plans_cost_non_negative"),
         sa.UniqueConstraint("id", "clinic_id", name="uq_treatment_plans_id_clinic"),
     )
     op.create_index("ix_treatment_plans_id", "treatment_plans", ["id"], unique=False)

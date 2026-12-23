@@ -5,7 +5,11 @@ from sqlalchemy import create_engine, pool
 from dotenv import load_dotenv
 
 from alembic import context
-from app.core.config import get_database_url, require_postgresql_database_url
+from app.core.config import (
+    get_database_url,
+    normalize_database_url,
+    require_postgresql_database_url,
+)
 
 config = context.config
 load_dotenv(override=False)
@@ -15,10 +19,11 @@ if raw_database_url:
     database_url = (
         require_postgresql_database_url(raw_database_url, "DATABASE_URL")
         if raw_database_url.startswith(("postgres://", "postgresql://", "postgresql+"))
-        else raw_database_url
+        else normalize_database_url(raw_database_url)
     )
 else:
     database_url = get_database_url()
+# Escape '%' for ConfigParser interpolation; never log credentials.
 config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
 if config.config_file_name is not None:

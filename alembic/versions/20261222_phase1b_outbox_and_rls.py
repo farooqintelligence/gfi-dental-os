@@ -3,12 +3,18 @@
 Revision ID: 20261222_phase1b_outbox_and_rls
 Revises: 20260201_add_audit_logs
 Create Date: 2026-12-22
+
+IMPORTANT (Supabase / PostgreSQL RLS enforcement):
+Supabase's default ``postgres`` role typically carries ``BYPASSRLS``.
+For live production tenant isolation, run migrations with the owner/migration role
+and connect FastAPI using a dedicated non-owner, ``NOBYPASSRLS`` application role.
 """
 
 from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 
 revision: str = "20261222_phase1b_outbox_and_rls"
@@ -54,27 +60,48 @@ def upgrade() -> None:
         "outbox_events",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("clinic_id", sa.Integer(), nullable=False),
-        sa.Column("event_type", sa.String(length=120), nullable=False),
+        sa.Column("event_id", sa.String(length=120), nullable=False),
         sa.Column("aggregate_type", sa.String(length=80), nullable=False),
         sa.Column("aggregate_id", sa.String(length=120), nullable=False),
-        sa.Column("idempotency_key", sa.String(length=120), nullable=False),
-        sa.Column("payload_json", sa.Text(), nullable=False),
+        sa.Column("event_type", sa.String(length=120), nullable=False),
+        sa.Column(
+            "payload",
+            sa.JSON().with_variant(postgresql.JSONB(), "postgresql"),
+            nullable=False,
+        ),
         sa.Column("status", sa.String(length=24), nullable=False),
         sa.Column("attempts", sa.Integer(), nullable=False),
-        sa.Column("available_at", sa.DateTime(), nullable=False),
+        sa.Column("next_attempt_at", sa.DateTime(), nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),
-        sa.Column("published_at", sa.DateTime(), nullable=True),
+        sa.Column("processed_at", sa.DateTime(), nullable=True),
+        sa.Column("last_error", sa.Text(), nullable=True),
         sa.ForeignKeyConstraint(["clinic_id"], ["clinics.id"]),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("clinic_id", "idempotency_key", name="uq_outbox_clinic_idempotency_key"),
+        sa.CheckConstraint(
+            "status IN ('pending', 'processing', 'published', 'failed', 'dead_letter')",
+            name="ck_outbox_events_status",
+        ),
     )
     op.create_index("ix_outbox_events_id", "outbox_events", ["id"], unique=False)
     op.create_index("ix_outbox_events_clinic_id", "outbox_events", ["clinic_id"], unique=False)
-    op.create_index("ix_outbox_events_event_type", "outbox_events", ["event_type"], unique=False)
+    op.create_index("ix_outbox_events_event_id", "outbox_events", ["event_id"], unique=True)
     op.create_index("ix_outbox_events_aggregate_type", "outbox_events", ["aggregate_type"], unique=False)
+    op.create_index("ix_outbox_events_event_type", "outbox_events", ["event_type"], unique=False)
     op.create_index("ix_outbox_events_status", "outbox_events", ["status"], unique=False)
-    op.create_index("ix_outbox_events_available_at", "outbox_events", ["available_at"], unique=False)
+    op.create_index("ix_outbox_events_next_attempt_at", "outbox_events", ["next_attempt_at"], unique=False)
     op.create_index("ix_outbox_events_created_at", "outbox_events", ["created_at"], unique=False)
+    op.create_index(
+        "ix_outbox_events_status_next_attempt_at",
+        "outbox_events",
+        ["status", "next_attempt_at"],
+        unique=False,
+    )
+    op.create_index(
+        "ix_outbox_events_clinic_id_created_at",
+        "outbox_events",
+        ["clinic_id", "created_at"],
+        unique=False,
+    )
 
     if op.get_bind().dialect.name == "postgresql":
         # Tenant root table uses primary key `id` rather than `clinic_id`.
@@ -111,11 +138,14 @@ def downgrade() -> None:
         op.execute("ALTER TABLE clinics NO FORCE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE clinics DISABLE ROW LEVEL SECURITY")
 
+    op.drop_index("ix_outbox_events_clinic_id_created_at", table_name="outbox_events")
+    op.drop_index("ix_outbox_events_status_next_attempt_at", table_name="outbox_events")
     op.drop_index("ix_outbox_events_created_at", table_name="outbox_events")
-    op.drop_index("ix_outbox_events_available_at", table_name="outbox_events")
+    op.drop_index("ix_outbox_events_next_attempt_at", table_name="outbox_events")
     op.drop_index("ix_outbox_events_status", table_name="outbox_events")
-    op.drop_index("ix_outbox_events_aggregate_type", table_name="outbox_events")
     op.drop_index("ix_outbox_events_event_type", table_name="outbox_events")
+    op.drop_index("ix_outbox_events_aggregate_type", table_name="outbox_events")
+    op.drop_index("ix_outbox_events_event_id", table_name="outbox_events")
     op.drop_index("ix_outbox_events_clinic_id", table_name="outbox_events")
     op.drop_index("ix_outbox_events_id", table_name="outbox_events")
     op.drop_table("outbox_events")

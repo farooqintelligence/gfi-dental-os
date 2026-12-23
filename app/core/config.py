@@ -21,13 +21,26 @@ def get_app_environment() -> str:
     return environment
 
 
+def normalize_database_url(database_url: str) -> str:
+    """Normalize bare postgres:// / postgresql:// URLs to psycopg v3 driver."""
+    try:
+        parsed_url = make_url(database_url)
+    except ArgumentError:
+        return database_url
+    if parsed_url.drivername in {"postgres", "postgresql"}:
+        return parsed_url.set(drivername="postgresql+psycopg").render_as_string(
+            hide_password=False,
+        )
+    return database_url
+
+
 def get_database_url() -> str:
     environment = get_app_environment()
     database_url = os.environ.get("DATABASE_URL", "").strip()
     if database_url:
         if environment in {"staging", "production"}:
             return require_postgresql_database_url(database_url, "DATABASE_URL")
-        return database_url
+        return normalize_database_url(database_url)
     if environment in {"staging", "production"}:
         raise RuntimeError("DATABASE_URL is required for staging and production")
     return "sqlite:///./data/gfi_dental_demo.db"
@@ -44,9 +57,9 @@ def require_postgresql_database_url(database_url: str, setting_name: str) -> str
             f"{setting_name} must use PostgreSQL in staging and production"
         )
 
-    return parsed_url.set(drivername="postgresql+psycopg").render_as_string(
-        hide_password=False,
-    )
+    if parsed_url.drivername in {"postgres", "postgresql"}:
+        parsed_url = parsed_url.set(drivername="postgresql+psycopg")
+    return parsed_url.render_as_string(hide_password=False)
 
 
 def demo_mode_enabled() -> bool:

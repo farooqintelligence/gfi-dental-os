@@ -1,5 +1,20 @@
 from enum import Enum
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text, UniqueConstraint, Enum as SQLAlchemyEnum, Numeric, Boolean
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    Enum as SQLAlchemyEnum,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.core.database import Base
@@ -160,6 +175,7 @@ class TreatmentPlan(Base):
     clinic = relationship("Clinic", back_populates="treatments")
 
     __table_args__ = (
+        CheckConstraint("cost >= 0", name="ck_treatment_plans_cost_non_negative"),
         UniqueConstraint("id", "clinic_id", name="uq_treatment_plans_id_clinic"),
     )
 
@@ -380,17 +396,23 @@ class OutboxEvent(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
-    event_type = Column(String(120), nullable=False, index=True)
+    event_id = Column(String(120), nullable=False, unique=True, index=True)
     aggregate_type = Column(String(80), nullable=False, index=True)
     aggregate_id = Column(String(120), nullable=False)
-    idempotency_key = Column(String(120), nullable=False)
-    payload_json = Column(Text, nullable=False, default="{}")
+    event_type = Column(String(120), nullable=False, index=True)
+    payload = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False, default=dict)
     status = Column(String(24), nullable=False, default="pending", index=True)
     attempts = Column(Integer, nullable=False, default=0)
-    available_at = Column(DateTime, nullable=False, default=utc_now, index=True)
+    next_attempt_at = Column(DateTime, nullable=False, default=utc_now, index=True)
     created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
-    published_at = Column(DateTime, nullable=True)
+    processed_at = Column(DateTime, nullable=True)
+    last_error = Column(Text, nullable=True)
 
     __table_args__ = (
-        UniqueConstraint("clinic_id", "idempotency_key", name="uq_outbox_clinic_idempotency_key"),
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'published', 'failed', 'dead_letter')",
+            name="ck_outbox_events_status",
+        ),
+        Index("ix_outbox_events_status_next_attempt_at", "status", "next_attempt_at"),
+        Index("ix_outbox_events_clinic_id_created_at", "clinic_id", "created_at"),
     )

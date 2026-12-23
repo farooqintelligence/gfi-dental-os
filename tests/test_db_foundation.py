@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import IntegrityError
@@ -14,7 +15,9 @@ from sqlalchemy.orm import sessionmaker
 _temp_db_dir = tempfile.TemporaryDirectory(prefix="gfi-db-foundation-tests-")
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{os.path.join(_temp_db_dir.name, 'foundation.db')}")
 
+from app.core.config import get_database_url
 from app.core.database import Base, set_postgres_tenant_context
+from app.core.startup import initialize_database_for_startup
 from app.models.models import (
     Clinic,
     OutboxEvent,
@@ -80,6 +83,49 @@ class DatabaseFoundationTests(unittest.TestCase):
             check=False,
         )
 
+    def test_url_normalization_rewrites_bare_postgres_and_preserves_explicit_driver(self):
+        for app_env in ("development", "test", "staging", "production"):
+            with patch.dict(
+                os.environ,
+                {"APP_ENV": app_env, "DATABASE_URL": "postgresql://u:p@db.example:5432/gfi"},
+            ):
+                self.assertEqual(
+                    get_database_url(),
+                    "postgresql+psycopg://u:p@db.example:5432/gfi",
+                )
+            with patch.dict(
+                os.environ,
+                {"APP_ENV": app_env, "DATABASE_URL": "postgres://u:p@db.example:5432/gfi"},
+            ):
+                self.assertEqual(
+                    get_database_url(),
+                    "postgresql+psycopg://u:p@db.example:5432/gfi",
+                )
+            with patch.dict(
+                os.environ,
+                {"APP_ENV": app_env, "DATABASE_URL": "postgresql+psycopg://u:p@db.example:5432/gfi"},
+            ):
+                self.assertEqual(
+                    get_database_url(),
+                    "postgresql+psycopg://u:p@db.example:5432/gfi",
+                )
+
+    def test_alembic_handles_percent_encoded_passwords_without_printing_secret(self):
+        encoded_secret = "p%40ss%21w0rd%25secret"
+        result = self._run_alembic(
+            ["upgrade", "head", "--sql"],
+            f"postgresql://offline_user:{encoded_secret}@localhost:5432/gfi_offline",
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr + result.stdout)
+        self.assertNotIn(encoded_secret, result.stdout + result.stderr)
+        self.assertIn("CREATE TABLE outbox_events", result.stdout)
+
+    def test_gfi_init_database_false_skips_auto_create(self):
+        with patch.dict(os.environ, {"APP_ENV": "development", "GFI_INIT_DATABASE": "false"}):
+            with patch.object(Base.metadata, "create_all") as create_all_mock:
+                initialize_database_for_startup()
+                create_all_mock.assert_not_called()
+
     def test_empty_sqlite_alembic_upgrade_head_creates_all_core_tables(self):
         with tempfile.TemporaryDirectory(prefix="gfi-alembic-sqlite-") as tmpdir:
             db_path = Path(tmpdir) / "empty_baseline.db"
@@ -94,7 +140,6 @@ class DatabaseFoundationTests(unittest.TestCase):
                 self.assertTrue(EXPECTED_CORE_TABLES.issubset(tables))
                 self.assertTrue(WORKFORCE_TABLES.isdisjoint(tables))
 
-                # Confirm key constraints exist
                 enterprise_indexes = {
                     idx["name"]: idx["unique"] for idx in inspector.get_indexes("tenant_enterprises")
                 }
@@ -107,10 +152,15 @@ class DatabaseFoundationTests(unittest.TestCase):
                     uc["name"] for uc in inspector.get_unique_constraints("treatment_plans")
                 }
                 self.assertIn("uq_treatment_plans_id_clinic", treatment_uniques)
+
+                outbox_indexes = {idx["name"] for idx in inspector.get_indexes("outbox_events")}
+                self.assertIn("ix_outbox_events_event_id", outbox_indexes)
+                self.assertIn("ix_outbox_events_status_next_attempt_at", outbox_indexes)
+                self.assertIn("ix_outbox_events_clinic_id_created_at", outbox_indexes)
             finally:
                 engine.dispose()
 
-    def test_offline_postgres_ddl_contains_numeric_money_outbox_and_rls(self):
+    def test_offline_postgres_ddl_contains_numeric_money_outbox_jsonb_and_rls(self):
         result = self._run_alembic(
             ["upgrade", "head", "--sql"],
             "postgresql+psycopg://offline_user:offline_pass@localhost:5432/gfi_offline",
@@ -118,7 +168,12 @@ class DatabaseFoundationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, msg=result.stderr + result.stdout)
         sql = result.stdout
         self.assertIn("NUMERIC(12, 2)", sql)
+        self.assertIn("ck_treatment_plans_cost_non_negative", sql)
         self.assertIn("CREATE TABLE outbox_events", sql)
+        self.assertIn("JSONB", sql)
+        self.assertIn("ck_outbox_events_status", sql)
+        self.assertIn("ix_outbox_events_status_next_attempt_at", sql)
+        self.assertIn("ix_outbox_events_clinic_id_created_at", sql)
         self.assertIn("ENABLE ROW LEVEL SECURITY", sql)
         self.assertIn("FORCE ROW LEVEL SECURITY", sql)
         self.assertIn("NULLIF(current_setting('app.current_clinic_id', true), '')::integer", sql)
@@ -127,11 +182,11 @@ class DatabaseFoundationTests(unittest.TestCase):
         self.assertIn("CREATE POLICY clinic_isolation_outbox_events ON outbox_events", sql)
         self.assertIn("uq_patients_id_clinic", sql)
         self.assertIn("ix_tenant_enterprises_name", sql)
-        # Global SUPER_ADMIN tables must not have clinic_id RLS policies
+        self.assertNotIn(";;", sql)
         self.assertNotIn("clinic_isolation_tenant_enterprises", sql)
         self.assertNotIn("clinic_isolation_enterprise_contracts", sql)
 
-    def test_treatment_plan_cost_decimal_precision_round_trip(self):
+    def test_treatment_plan_cost_decimal_precision_and_non_negative_check(self):
         with tempfile.TemporaryDirectory(prefix="gfi-money-") as tmpdir:
             db_path = Path(tmpdir) / "money.db"
             engine = create_engine(f"sqlite:///{db_path}")
@@ -176,12 +231,26 @@ class DatabaseFoundationTests(unittest.TestCase):
                     resp = TreatmentPlanResponse.model_validate(plan)
                     self.assertEqual(resp.cost, Decimal("0.30"))
                     self.assertEqual(resp.model_dump(mode="json")["cost"], "0.30")
+
+                    # Negative cost must be rejected by the DB CheckConstraint too.
+                    db.add(
+                        TreatmentPlan(
+                            clinic_id=clinic.id,
+                            patient_id=patient.id,
+                            diagnosis="Invalid negative",
+                            procedure_name="Restoration",
+                            cost=Decimal("-1.00"),
+                        )
+                    )
+                    with self.assertRaises(IntegrityError):
+                        db.commit()
+                    db.rollback()
                 finally:
                     db.close()
             finally:
                 engine.dispose()
 
-    def test_transactional_outbox_atomicity_uniqueness_and_phi_guard(self):
+    def test_transactional_outbox_atomicity_uniqueness_status_and_phi_guard(self):
         with tempfile.TemporaryDirectory(prefix="gfi-outbox-") as tmpdir:
             db_path = Path(tmpdir) / "outbox.db"
             engine = create_engine(f"sqlite:///{db_path}")
@@ -214,10 +283,10 @@ class DatabaseFoundationTests(unittest.TestCase):
                     enqueue_outbox_event(
                         db,
                         clinic_id=clinic_id,
+                        event_id="evt-rollback-001",
                         event_type="patient.created",
                         aggregate_type="patient",
                         aggregate_id=patient.id,
-                        idempotency_key="evt-rollback-001",
                         payload={"record_created": True},
                     )
                     db.rollback()
@@ -237,27 +306,45 @@ class DatabaseFoundationTests(unittest.TestCase):
                     enqueue_outbox_event(
                         db,
                         clinic_id=clinic_id,
+                        event_id="evt-commit-001",
                         event_type="patient.created",
                         aggregate_type="patient",
                         aggregate_id=patient_ok.id,
-                        idempotency_key="evt-commit-001",
                         payload={"record_created": True},
                     )
                     db.commit()
-                    self.assertEqual(db.query(OutboxEvent).count(), 1)
+                    row = db.query(OutboxEvent).one()
+                    self.assertEqual(row.payload, {"record_created": True})
+                    self.assertEqual(row.status, "pending")
                     self.assertEqual(db.query(Patient).count(), 1)
 
-                    # Duplicate idempotency_key for the same clinic is rejected on flush/commit
+                    # Duplicate event_id is rejected on flush
                     with self.assertRaises(IntegrityError):
                         enqueue_outbox_event(
                             db,
                             clinic_id=clinic_id,
+                            event_id="evt-commit-001",
                             event_type="patient.created",
                             aggregate_type="patient",
                             aggregate_id=patient_ok.id,
-                            idempotency_key="evt-commit-001",
                             payload={},
                         )
+                    db.rollback()
+
+                    # Invalid status is rejected by CheckConstraint
+                    db.add(
+                        OutboxEvent(
+                            clinic_id=clinic_id,
+                            event_id="evt-bad-status-001",
+                            aggregate_type="patient",
+                            aggregate_id=str(patient_ok.id),
+                            event_type="patient.created",
+                            payload={},
+                            status="unknown_state",
+                        )
+                    )
+                    with self.assertRaises(IntegrityError):
+                        db.commit()
                     db.rollback()
 
                     # Forbidden PHI/secret metadata keys are rejected
@@ -265,10 +352,10 @@ class DatabaseFoundationTests(unittest.TestCase):
                         enqueue_outbox_event(
                             db,
                             clinic_id=clinic_id,
+                            event_id="evt-phi-001",
                             event_type="patient.created",
                             aggregate_type="patient",
                             aggregate_id=patient_ok.id,
-                            idempotency_key="evt-phi-001",
                             payload={"patient_name": "Should Never Be Stored"},
                         )
                 finally:
@@ -282,7 +369,6 @@ class DatabaseFoundationTests(unittest.TestCase):
             session_factory = sessionmaker(bind=engine)
             db = session_factory()
             try:
-                # Safe no-op on SQLite
                 set_postgres_tenant_context(db, 42)
                 for invalid in (0, -5, True, False, "42", None):
                     with self.assertRaises(ValueError):
