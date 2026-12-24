@@ -89,7 +89,7 @@ flowchart TD
 | **API Security & Observability** | Sliding-window per-process rate limiting (`429` + `Retry-After` on login/register/refresh/telephony), OWASP security headers (FastAPI + Next.js), staging/prod CORS strictness, OpenAPI disabled in `production`, PHI-safe structured JSON request logging with `X-Request-ID` | `app/main.py`, `frontend/next.config.ts` |
 | **Core Clinical & Operational Routes** | Clinic-scoped `patients`, `appointments`, `treatments` (including paginated audited `GET /api/v1/treatments/`), JSON-body ECAH routes (no PHI in URL query params), egress-gated `clinical/audit-tooth`, audited draft-only `/api/v1/agents/*` | `app/api/v1/treatments.py`, `app/api/v1/ecah.py`, `app/api/v1/clinical.py`, `app/api/v1/agents.py` |
 | **Async AI Receptionist & Triage** | Inbound telephony triage webhook, `appointment_triage` and `treatment_summary` workflows, Gemini 2.5 Flash structured JSON outputs | `app/api/v1/ai_workflows.py`, `app/api/v1/telephony_mesh.py`, `app/services/ai_service.py` |
-| **Multi-Agent Orchestration & Evals** | 4-agent ECAH sweep, 5-agent supervised swarm with retries, Redis `AES-256-GCM` tenant-bound context (`clinic_id` AAD), circuit breakers, deterministic offline agent evaluation & security harness | `app/core/agent_supervisor.py`, `app/api/v1/agent_swarm.py`, `app/services/ecah_service.py`, `tests/test_agent_evals.py` |
+| **Multi-Agent Orchestration & Evals** | 4-agent ECAH sweep, 5-agent supervised swarm with retries, Redis `AES-256-GCM` tenant-bound context (`clinic_id` AAD), circuit breakers, deterministic offline agent evaluation, 30-query lexical RAG benchmark & security harness | `app/core/agent_supervisor.py`, `app/api/v1/agent_swarm.py`, `app/services/ecah_service.py`, `tests/test_agent_evals.py`, `scripts/eval_rag.py`, `tests/test_rag_eval_30.py` |
 | **Claims Pre-Audit & Advisory AI** | CDT code validation, supplied tariff estimation, structured compliance notes (draft/advisory only — no live payer submission) | `app/api/v1/claims_clearinghouse.py`, `app/services/claims_service.py` |
 | **Offline-First Fleet Sync** | Ed25519 signed branch payloads, nested DB transactions, server-wins conflict detection and audit logging | `app/api/v1/fleet_sync.py`, `frontend/lib/fleetSync.ts` |
 | **Enterprise Tenant & License Review** | DSO tenant/SLA contract models (`NOT_ASSESSED` compliance posture), paginated `SUPER_ADMIN` license review queues, reviewer-attributed download audits with `nosniff` | `app/api/v1/enterprise.py`, `app/api/v1/license_reviews.py`, `app/models/enterprise_saas.py` |
@@ -121,13 +121,14 @@ gfi-dental-os/
 │   ├── components/             # Agent, ECAH, claims, fleet sync, and odontogram panels
 │   └── lib/                    # Typed API client and encrypted offline fleet sync helper
 ├── alembic/                    # Alembic config and migrations (env.py binds core + enterprise metadata)
+├── data/                       # Synthetic SOPs (01-06) & 30-query offline RAG eval set (no real PHI)
 ├── docs/                       # Architecture, workforce, DB recovery docs, and UI preview
-├── scripts/                    # Quickstart, dev, seed, test, DB backup, and manual/ smoke scripts
-├── tests/                      # Pytest suite (141 passing offline tests (1 skipped Postgres gate): security, auth lifecycle, egress, RAG, LangGraph, workforce)
+├── scripts/                    # Quickstart, dev, seed, test, DB backup, eval_rag.py, and manual/ smoke scripts
+├── tests/                      # Pytest suite (142 passing offline tests (1 skipped Postgres gate): security, auth lifecycle, egress, RAG + 30-query eval, LangGraph, workforce)
 ├── .dockerignore               # Excludes secrets, DBs, VCS, and build artifacts from Docker context
 ├── .env.example                # Environment variable template (zero secrets)
 ├── Dockerfile                  # Non-root Python 3.11 container with HEALTHCHECK (port 10000 / $PORT)
-├── docker-compose.yml          # Local pgvector + Redis + migrate + API stack (pending Docker validation)
+├── docker-compose.yml          # Local pgvector + Redis + migrate + API stack (CI checks Compose config, image build, UID 1001, alembic heads; live stack boot pending)
 ├── Procfile                    # PaaS web process definition
 ├── runtime.txt                 # Python 3.11.11 runtime pin
 ├── requirements.txt            # Backend Python dependencies
@@ -210,7 +211,7 @@ Migration chain: `20260101_baseline_core` → `20260201_add_audit_logs` → `202
 Run checks locally (pytest is isolated from `.env` and blocks live remote DB access via `tests/conftest.py`):
 
 ```bash
-.\.venv\Scripts\python.exe -m pytest            # Backend isolated suite (141 passed, 1 skipped on main @ a8b1a63)
+.\.venv\Scripts\python.exe -m pytest            # Backend isolated suite (142 passed, 1 skipped on main @ 46f849f)
 npm run lint                                    # Frontend ESLint
 npm run typecheck                               # Frontend TypeScript check (tsc --noEmit)
 npm run build --prefix frontend -- --webpack    # Production Next.js build (--webpack on Windows)
@@ -264,7 +265,15 @@ See [docs/security/rls-architecture.md](docs/security/rls-architecture.md) for t
 
 ### Local Multi-Service Stack (`docker-compose.yml`)
 
-`docker-compose.yml` wires `pgvector/pgvector:0.8.7-pg17`, `redis:8.12.2-alpine`, a one-shot `migrate` service (`alembic upgrade head`, healthcheck disabled), and the non-root `api` container on `127.0.0.1:10000`. It has **not yet been validated with a live Docker daemon**; run `docker compose config` and `docker compose up --build` (or enable a CI Docker build job) before treating it as runtime-verified.
+`docker-compose.yml` wires `pgvector/pgvector:0.8.7-pg17`, `redis:8.12.2-alpine`, a one-shot `migrate` service (`alembic upgrade head`, healthcheck disabled), and the non-root `api` container on `127.0.0.1:10000`. CI (`Docker Build & Compose Check`) validates `docker compose config --quiet`, builds the `api` image, checks non-root UID `1001`, and runs `alembic heads` (`PYTHONPATH=/app`). Live multi-container boot (`docker compose up --build` with running `pgvector` and `redis` containers) is **not yet verified in CI**.
+
+### Offline 30-Query Synthetic RAG Benchmark
+
+`scripts/eval_rag.py` runs `data/evals/rag_eval_30.json` against the 6 synthetic SOPs in `data/sample_sops/` (`01`-`06`, 6 chunks total) plus 1 private Clinic B fixture using a deterministic SHA-256 hashed-lexical embedder on isolated SQLite (`top_k=3`, abstention threshold `0.10`).
+
+- **Baseline:** 22 ranking queries (18 in-domain, 4 hard negatives): `Hit@1 = 1.0`, `Hit@3 = 1.0`, `MRR@3 = 1.0`; `0/4` cross-clinic leaks; `4/4` out-of-scope abstained (`max_score = 0.0582`).
+- **Scope limit:** Each SOP fits in one chunk and uses lexical hashing, so this is a document-routing and app-layer filter regression gate — not a live Gemini semantic eval or live PostgreSQL forced-RLS test.
+- **Run:** `.\.venv\Scripts\python.exe scripts\eval_rag.py`
 
 ## Documentation
 
