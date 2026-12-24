@@ -81,3 +81,26 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+  docker:
+    name: Docker Build & Compose Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate docker-compose.yml (synthetic env)
+        env:
+          POSTGRES_MIGRATION_PASSWORD: ci-only-synthetic-password
+        run: |
+          if [ -f .env.example ]; then cp .env.example .env; else : > .env; fi
+          docker compose config --quiet
+          rm -f .env
+
+      - name: Build backend Docker image
+        run: docker build --tag gfi-dental-os-api:ci .
+
+      - name: Verify non-root user and Alembic metadata in image
+        run: |
+          test "$(docker run --rm --entrypoint id gfi-dental-os-api:ci -u)" = "1001"
+          docker run --rm --entrypoint alembic gfi-dental-os-api:ci heads
