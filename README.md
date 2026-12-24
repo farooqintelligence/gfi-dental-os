@@ -127,6 +127,7 @@ gfi-dental-os/
 ├── .dockerignore               # Excludes secrets, DBs, VCS, and build artifacts from Docker context
 ├── .env.example                # Environment variable template (zero secrets)
 ├── Dockerfile                  # Non-root Python 3.11 container with HEALTHCHECK (port 10000 / $PORT)
+├── docker-compose.yml          # Local pgvector + Redis + migrate + API stack (pending Docker validation)
 ├── Procfile                    # PaaS web process definition
 ├── runtime.txt                 # Python 3.11.11 runtime pin
 ├── requirements.txt            # Backend Python dependencies
@@ -209,7 +210,7 @@ Migration chain: `20260101_baseline_core` → `20260201_add_audit_logs` → `202
 Run checks locally (pytest is isolated from `.env` and blocks live remote DB access via `tests/conftest.py`):
 
 ```bash
-.\.venv\Scripts\python.exe -m pytest            # Backend isolated unit & integration suite
+.\.venv\Scripts\python.exe -m pytest            # Backend isolated suite (141 passed, 1 skipped on main @ a8b1a63)
 npm run lint                                    # Frontend ESLint
 npm run typecheck                               # Frontend TypeScript check (tsc --noEmit)
 npm run build --prefix frontend -- --webpack    # Production Next.js build (--webpack on Windows)
@@ -229,6 +230,41 @@ npm run build --prefix frontend -- --webpack    # Production Next.js build (--we
 | **Compliance & Operations** | PHI-safe structured logging, `X-Request-ID`, OWASP headers, isolated pytest suite | Independent security penetration testing, legal/BAA review, HIPAA/DPDP readiness assessment (no certifications claimed) |
 
 ---
+
+## Architecture Diagrams
+
+### LangGraph Corrective-RAG Workflow (`app/agents/graph.py`)
+
+Compiled `StateGraph(AgentState)` with `MAX_REWRITE_RETRIES = 1`, three terminal paths converging on PHI-safe `outbox_events` persistence (`event_id = rag-{trace_id}`), and routing via `route_after_router`, `route_after_retrieve`, `route_after_grade`, and `route_after_rewrite`:
+
+```mermaid
+flowchart TD
+    ST(["START"]) --> R["router<br/>(router_node)"]
+    R -->|"route_after_router → refuse"| RF["refuse<br/>(refuse_node)"]
+    R -->|"route_after_router → retrieve"| RT["retrieve<br/>(retrieve_node)"]
+    RT -->|"route_after_retrieve → escalate"| ES["escalate<br/>(escalate_node)"]
+    RT -->|"route_after_retrieve → grade"| GR["grade<br/>(grade_node)"]
+    GR -->|"provider_error"| ES
+    GR -->|"graded_relevant & chunks"| GN["generate<br/>(generate_node)"]
+    GR -->|"retry_count below 1 (max 1)"| RW["rewrite<br/>(rewrite_node)"]
+    GR -->|"retries exhausted"| ES
+    RW -->|"route_after_rewrite → retrieve"| RT
+    RW -->|"route_after_rewrite → escalate"| ES
+    GN --> PO["persist_outbox<br/>(persist_outbox_node)"]
+    ES --> PO
+    RF --> PO
+    PO --> EN(["END"])
+```
+
+- In `route_after_grade`, `retry_count < MAX_REWRITE_RETRIES` (`MAX_REWRITE_RETRIES = 1`) caps query rewrites to one retry before escalating.
+
+### Multi-Tenant PostgreSQL RLS & Role Separation
+
+See [docs/security/rls-architecture.md](docs/security/rls-architecture.md) for the migration chain and `ENABLE`/`FORCE ROW LEVEL SECURITY` diagram (`clinic_isolation_outbox_events`, `clinic_isolation_rag_documents`, `clinic_isolation_rag_chunks`, and non-owner `gfi_app_runtime`).
+
+### Local Multi-Service Stack (`docker-compose.yml`)
+
+`docker-compose.yml` wires `pgvector/pgvector:0.8.7-pg17`, `redis:8.12.2-alpine`, a one-shot `migrate` service (`alembic upgrade head`, healthcheck disabled), and the non-root `api` container on `127.0.0.1:10000`. It has **not yet been validated with a live Docker daemon**; run `docker compose config` and `docker compose up --build` (or enable a CI Docker build job) before treating it as runtime-verified.
 
 ## Documentation
 

@@ -1,0 +1,79 @@
+# Local multi-service stack for GFI Dental OS (development / synthetic data only).
+# Copy .env.example to .env and replace placeholder values before running.
+name: gfi-dental-os
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg17
+    restart: unless-stopped
+    shm_size: 256mb
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-gfi_dental}
+      POSTGRES_USER: ${POSTGRES_MIGRATION_USER:-gfi_migrator}
+      POSTGRES_PASSWORD: ${POSTGRES_MIGRATION_PASSWORD:?Set POSTGRES_MIGRATION_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - gfi_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  redis:
+    image: redis:8.12.2-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - gfi_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_MIGRATION_USER:-gfi_migrator}:${POSTGRES_MIGRATION_PASSWORD:?Set POSTGRES_MIGRATION_PASSWORD in .env}@db:5432/${POSTGRES_DB:-gfi_dental}
+    command: ["alembic", "upgrade", "head"]
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    environment:
+      PORT: "10000"
+      ALLOW_EXTERNAL_AI_DATA_EGRESS: ${ALLOW_EXTERNAL_AI_DATA_EGRESS:-false}
+      # For forced-RLS testing locally, replace DATABASE_URL with a non-owner NOBYPASSRLS role (e.g., gfi_app_runtime).
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_MIGRATION_USER:-gfi_migrator}:${POSTGRES_MIGRATION_PASSWORD:?Set POSTGRES_MIGRATION_PASSWORD in .env}@db:5432/${POSTGRES_DB:-gfi_dental}
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:10000:10000"
+
+volumes:
+  gfi_pgdata:
+  gfi_redisdata:
