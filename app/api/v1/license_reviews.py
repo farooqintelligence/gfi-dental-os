@@ -8,7 +8,13 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import get_db, scoped_tenant_context
+from app.core.rls_helpers import (
+    is_postgres_session,
+    list_license_review_accounts_postgres,
+    list_license_review_audit_postgres,
+    lookup_clinic_id_by_user_id_postgres,
+)
 from app.core.security import license_certificate_directory, validate_dental_license_format
 from app.api.v1.deps import verify_active_clinic_user
 from app.models.models import Clinic, LicenseReviewAuditLog, User, VerificationStatus
@@ -58,34 +64,58 @@ class LicenseReviewDecisionResponse(BaseModel):
     reviewed_at: str
 
 
-@router.get("/pending", response_model=list[LicenseReviewQueueEntry])
-def get_pending_license_reviews(
-    skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=100, ge=1, le=200),
-    reviewer: User = Depends(verify_license_reviewer),
-    db: Session = Depends(get_db),
-):
-    pending_users = (
+def _is_cert_available(cert_path_str: str | None, certificate_root: Path) -> bool:
+    if not cert_path_str:
+        return False
+    try:
+        resolved = Path(cert_path_str).resolve()
+        resolved.relative_to(certificate_root)
+        return resolved.is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def _build_review_entries(
+    db: Session,
+    target_status: VerificationStatus,
+    skip: int,
+    limit: int,
+) -> list[LicenseReviewQueueEntry]:
+    certificate_root = license_certificate_directory()
+    pg_rows = list_license_review_accounts_postgres(
+        db,
+        status_value=target_status.value,
+        skip=skip,
+        limit=limit,
+    )
+    if pg_rows is not None:
+        return [
+            LicenseReviewQueueEntry(
+                user_id=row["user_id"],
+                clinic_id=row["clinic_id"],
+                email=row["email"],
+                full_name=row["full_name"],
+                clinic_name=row["clinic_name"],
+                license_number=row["license_number"] or "",
+                issuing_council=row["issuing_council"] or "",
+                user_status=VerificationStatus(row["user_status"]),
+                clinic_status=VerificationStatus(row["clinic_status"]),
+                certificate_available=_is_cert_available(row["license_certificate_path"], certificate_root),
+            )
+            for row in pg_rows
+        ]
+
+    rows = (
         db.query(User, Clinic)
         .join(Clinic, Clinic.id == User.clinic_id)
-        .filter(User.verification_status == VerificationStatus.PENDING)
+        .filter(User.verification_status == target_status)
         .order_by(User.created_at.asc())
         .offset(skip)
         .limit(limit)
         .all()
     )
-    certificate_root = license_certificate_directory()
-    entries = []
-    for user, clinic in pending_users:
-        certificate_available = False
-        if user.license_certificate_path:
-            try:
-                cert_path = Path(user.license_certificate_path).resolve()
-                cert_path.relative_to(certificate_root)
-                certificate_available = cert_path.is_file()
-            except (OSError, ValueError):
-                certificate_available = False
-        entries.append(LicenseReviewQueueEntry(
+    return [
+        LicenseReviewQueueEntry(
             user_id=user.id,
             clinic_id=clinic.id,
             email=user.email,
@@ -95,9 +125,20 @@ def get_pending_license_reviews(
             issuing_council=user.issuing_council or "",
             user_status=user.verification_status,
             clinic_status=clinic.verification_status,
-            certificate_available=certificate_available,
-        ))
-    return entries
+            certificate_available=_is_cert_available(user.license_certificate_path, certificate_root),
+        )
+        for user, clinic in rows
+    ]
+
+
+@router.get("/pending", response_model=list[LicenseReviewQueueEntry])
+def get_pending_license_reviews(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+    reviewer: User = Depends(verify_license_reviewer),
+    db: Session = Depends(get_db),
+):
+    return _build_review_entries(db, VerificationStatus.PENDING, skip, limit)
 
 
 @router.get("/verified", response_model=list[LicenseReviewQueueEntry])
@@ -107,39 +148,7 @@ def get_verified_license_accounts(
     reviewer: User = Depends(verify_license_reviewer),
     db: Session = Depends(get_db),
 ):
-    verified_users = (
-        db.query(User, Clinic)
-        .join(Clinic, Clinic.id == User.clinic_id)
-        .filter(User.verification_status == VerificationStatus.VERIFIED)
-        .order_by(User.created_at.asc())
-        .offset(skip)
-        .limit(limit)
-        .all()
-    )
-    certificate_root = license_certificate_directory()
-    entries = []
-    for user, clinic in verified_users:
-        certificate_available = False
-        if user.license_certificate_path:
-            try:
-                cert_path = Path(user.license_certificate_path).resolve()
-                cert_path.relative_to(certificate_root)
-                certificate_available = cert_path.is_file()
-            except (OSError, ValueError):
-                certificate_available = False
-        entries.append(LicenseReviewQueueEntry(
-            user_id=user.id,
-            clinic_id=clinic.id,
-            email=user.email,
-            full_name=user.full_name,
-            clinic_name=clinic.name,
-            license_number=user.license_number or "",
-            issuing_council=user.issuing_council or "",
-            user_status=user.verification_status,
-            clinic_status=clinic.verification_status,
-            certificate_available=certificate_available,
-        ))
-    return entries
+    return _build_review_entries(db, VerificationStatus.VERIFIED, skip, limit)
 
 
 @router.get("/audit")
@@ -148,6 +157,10 @@ def get_license_review_audit(
     reviewer: User = Depends(verify_license_reviewer),
     db: Session = Depends(get_db),
 ):
+    pg_rows = list_license_review_audit_postgres(db, limit=limit)
+    if pg_rows is not None:
+        return pg_rows
+
     rows = (
         db.query(LicenseReviewAuditLog)
         .order_by(LicenseReviewAuditLog.created_at.desc())
@@ -177,12 +190,27 @@ def download_license_certificate(
     reviewer: User = Depends(verify_license_reviewer),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.id == user_id).first()
-    if user is None or not user.license_certificate_path:
+    if user_id <= 0:
         raise HTTPException(status_code=404, detail="License certificate not found")
+
+    cert_path_value: str | None
+    if is_postgres_session(db):
+        target_clinic_id = lookup_clinic_id_by_user_id_postgres(db, user_id)
+        if target_clinic_id is None:
+            raise HTTPException(status_code=404, detail="License certificate not found")
+        with scoped_tenant_context(db, target_clinic_id):
+            user = db.query(User).filter(User.id == user_id).first()
+            cert_path_value = user.license_certificate_path if user else None
+    else:
+        user = db.query(User).filter(User.id == user_id).first()
+        cert_path_value = user.license_certificate_path if user else None
+
+    if not cert_path_value:
+        raise HTTPException(status_code=404, detail="License certificate not found")
+
     certificate_root = license_certificate_directory()
     try:
-        certificate_path = Path(user.license_certificate_path).resolve()
+        certificate_path = Path(cert_path_value).resolve()
         certificate_path.relative_to(certificate_root)
     except (OSError, ValueError):
         logger.error("Certificate path escaped configured storage for user %s", user_id)
@@ -200,18 +228,14 @@ def download_license_certificate(
     )
 
 
-@router.post("/{user_id}/decision", response_model=LicenseReviewDecisionResponse)
-def decide_license_review(
+def _apply_decision(
+    db: Session,
+    *,
     user_id: int,
     decision: LicenseReviewDecision,
     request: Request,
-    reviewer: User = Depends(verify_license_reviewer),
-    db: Session = Depends(get_db),
-):
-    reviewer_id = str(reviewer.id)
-    if len(decision.review_reason.strip()) < 5:
-        raise HTTPException(status_code=422, detail="Review reason must contain at least five non-space characters")
-
+    reviewer_id: str,
+) -> LicenseReviewDecisionResponse:
     user = db.query(User).filter(User.id == user_id).with_for_update().first()
     if user is None:
         raise HTTPException(status_code=404, detail="Account not found")
@@ -284,4 +308,43 @@ def decide_license_review(
         clinic_id=clinic.id,
         decision=new_status,
         reviewed_at=audit_entry.created_at.isoformat(),
+    )
+
+
+@router.post("/{user_id}/decision", response_model=LicenseReviewDecisionResponse)
+def decide_license_review(
+    user_id: int,
+    decision: LicenseReviewDecision,
+    request: Request,
+    reviewer: User = Depends(verify_license_reviewer),
+    db: Session = Depends(get_db),
+):
+    reviewer_id = str(reviewer.id)
+    if len(decision.review_reason.strip()) < 5:
+        raise HTTPException(
+            status_code=422,
+            detail="Review reason must contain at least five non-space characters",
+        )
+    if user_id <= 0:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    if is_postgres_session(db):
+        target_clinic_id = lookup_clinic_id_by_user_id_postgres(db, user_id)
+        if target_clinic_id is None:
+            raise HTTPException(status_code=404, detail="Account not found")
+        with scoped_tenant_context(db, target_clinic_id):
+            return _apply_decision(
+                db,
+                user_id=user_id,
+                decision=decision,
+                request=request,
+                reviewer_id=reviewer_id,
+            )
+
+    return _apply_decision(
+        db,
+        user_id=user_id,
+        decision=decision,
+        request=request,
+        reviewer_id=reviewer_id,
     )

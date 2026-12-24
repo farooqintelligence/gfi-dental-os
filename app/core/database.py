@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import os
 
 from sqlalchemy import create_engine, event, text
@@ -7,6 +8,7 @@ from app.core.config import get_database_url
 
 
 SQLALCHEMY_DATABASE_URL = get_database_url()
+TENANT_CLINIC_ID_KEY = "tenant_clinic_id"
 
 engine_options: dict = {}
 if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):
@@ -34,6 +36,22 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 
+def _validate_clinic_id(clinic_id: int) -> None:
+    if isinstance(clinic_id, bool) or not isinstance(clinic_id, int) or clinic_id <= 0:
+        raise ValueError("clinic_id must be a positive integer")
+
+
+@event.listens_for(Session, "after_begin")
+def _bind_tenant_on_begin(session: Session, _transaction, connection) -> None:
+    tenant_clinic_id = session.info.get(TENANT_CLINIC_ID_KEY)
+    if tenant_clinic_id is None or connection.dialect.name != "postgresql":
+        return
+    connection.execute(
+        text("SELECT set_config('app.current_clinic_id', :clinic_id, true)"),
+        {"clinic_id": str(tenant_clinic_id)},
+    )
+
+
 def set_postgres_tenant_context(db: Session, clinic_id: int) -> None:
     """Bind the transaction-local PostgreSQL RLS tenant setting (`app.current_clinic_id`).
 
@@ -41,8 +59,7 @@ def set_postgres_tenant_context(db: Session, clinic_id: int) -> None:
     resetting automatically on commit/rollback) with zero string interpolation.
     Safely performs no action on non-PostgreSQL backends such as local SQLite.
     """
-    if isinstance(clinic_id, bool) or not isinstance(clinic_id, int) or clinic_id <= 0:
-        raise ValueError("clinic_id must be a positive integer")
+    _validate_clinic_id(clinic_id)
 
     bind = db.get_bind()
     if bind is None or bind.dialect.name != "postgresql":
@@ -52,6 +69,44 @@ def set_postgres_tenant_context(db: Session, clinic_id: int) -> None:
         text("SELECT set_config('app.current_clinic_id', :clinic_id, true)"),
         {"clinic_id": str(clinic_id)},
     )
+
+
+def bind_session_tenant(db: Session, clinic_id: int) -> None:
+    """Persist ``clinic_id`` on ``db.info`` so every transaction re-binds RLS context."""
+    _validate_clinic_id(clinic_id)
+    db.info[TENANT_CLINIC_ID_KEY] = clinic_id
+    if db.in_transaction():
+        set_postgres_tenant_context(db, clinic_id)
+
+
+def clear_session_tenant(db: Session) -> None:
+    """Remove tenant binding from ``db.info`` and clear active PostgreSQL transaction GUC."""
+    db.info.pop(TENANT_CLINIC_ID_KEY, None)
+    if not db.in_transaction():
+        return
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.current_clinic_id', '', true)"))
+
+
+@contextmanager
+def scoped_tenant_context(db: Session, clinic_id: int):
+    """Temporarily bind ``clinic_id`` for controlled cross-tenant or worker operations."""
+    _validate_clinic_id(clinic_id)
+    had_previous = TENANT_CLINIC_ID_KEY in db.info
+    previous_clinic_id = db.info.get(TENANT_CLINIC_ID_KEY)
+    bind_session_tenant(db, clinic_id)
+    try:
+        yield
+    except BaseException:
+        if db.in_transaction():
+            db.rollback()
+        raise
+    finally:
+        if had_previous and previous_clinic_id is not None:
+            bind_session_tenant(db, previous_clinic_id)
+        else:
+            clear_session_tenant(db)
 
 
 def get_db():

@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.v1.deps import verify_active_dentist
-from app.core.database import get_db
+from app.core.database import bind_session_tenant, get_db
+from app.core.rls_helpers import is_postgres_session, lookup_active_clinic_id_by_mobile_postgres
 from app.models.models import Clinic, TelephonyCall, User, VerificationStatus
 from app.services.ai_service import GeminiServiceError, process_inbound_call
 from app.services.audit_log import record_audit_event
@@ -86,6 +87,12 @@ async def handle_inbound_call(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid telephony webhook credentials",
         )
+
+    if is_postgres_session(db):
+        matched_clinic_id = lookup_active_clinic_id_by_mobile_postgres(db, data.destination_number)
+        if matched_clinic_id is None:
+            raise HTTPException(status_code=404, detail="Active clinic number not found")
+        bind_session_tenant(db, matched_clinic_id)
 
     clinic = (
         db.query(Clinic)

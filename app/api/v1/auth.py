@@ -11,7 +11,15 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from pydantic import EmailStr
 
-from app.core.database import get_db
+from app.core.database import bind_session_tenant, clear_session_tenant, get_db
+from app.core.rls_helpers import (
+    allocate_clinic_id_postgres,
+    clinic_license_exists_postgres,
+    email_exists_postgres,
+    is_postgres_session,
+    lookup_clinic_id_by_refresh_jti_postgres,
+    lookup_clinic_id_by_user_email_postgres,
+)
 from app.core.config import demo_mode_enabled
 from app.models.models import Clinic, RefreshSession, RevokedToken, User, VerificationStatus
 from app.schemas.schemas import (
@@ -114,11 +122,16 @@ async def register_user(
                 detail="License certificate file is required",
             )
 
-        existing_user = db.query(User).filter(User.email == user_data.email).first()
-        existing_license = db.query(Clinic).filter(
-            Clinic.license_number == normalized_license
-        ).first()
-        if existing_user or existing_license:
+        email_str = str(user_data.email)
+        email_taken = email_exists_postgres(db, email_str)
+        if email_taken is None:
+            email_taken = db.query(User.id).filter(User.email == email_str).first() is not None
+        license_taken = clinic_license_exists_postgres(db, normalized_license)
+        if license_taken is None:
+            license_taken = (
+                db.query(Clinic.id).filter(Clinic.license_number == normalized_license).first() is not None
+            )
+        if email_taken or license_taken:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Email or dental license number is already registered",
@@ -144,7 +157,8 @@ async def register_user(
                 detail="License certificate must be a valid PDF, PNG, or JPEG file",
             ) from exc
 
-        clinic = Clinic(
+        preallocated_clinic_id = allocate_clinic_id_postgres(db)
+        clinic_fields = dict(
             name=user_data.clinic_name,
             registered_mobile=user_data.clinic_mobile,
             license_number=normalized_license,
@@ -153,6 +167,10 @@ async def register_user(
             operating_hours=user_data.clinic_operating_hours,
             scheduling_context=user_data.clinic_scheduling_context,
         )
+        if preallocated_clinic_id is not None:
+            clinic_fields["id"] = preallocated_clinic_id
+            bind_session_tenant(db, preallocated_clinic_id)
+        clinic = Clinic(**clinic_fields)
         db.add(clinic)
         db.flush()
 
@@ -182,6 +200,7 @@ async def register_user(
         return db_user
     except HTTPException:
         db.rollback()
+        clear_session_tenant(db)
         if certificate_path:
             try:
                 os.remove(certificate_path)
@@ -193,6 +212,7 @@ async def register_user(
         raise
     except IntegrityError:
         db.rollback()
+        clear_session_tenant(db)
         if certificate_path:
             try:
                 os.remove(certificate_path)
@@ -207,6 +227,7 @@ async def register_user(
         )
     except SQLAlchemyError as exc:
         db.rollback()
+        clear_session_tenant(db)
         if certificate_path:
             try:
                 os.remove(certificate_path)
@@ -225,6 +246,7 @@ async def register_user(
         )
     except Exception as exc:
         db.rollback()
+        clear_session_tenant(db)
         if certificate_path:
             try:
                 os.remove(certificate_path)
@@ -249,7 +271,16 @@ def login_for_access_token(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.email == form_data.username).first()
+    user = None
+    if is_postgres_session(db):
+        matched_clinic_id = lookup_clinic_id_by_user_email_postgres(db, form_data.username)
+        if matched_clinic_id is not None:
+            bind_session_tenant(db, matched_clinic_id)
+            user = db.query(User).filter(User.email == form_data.username).first()
+            if user is None:
+                clear_session_tenant(db)
+    else:
+        user = db.query(User).filter(User.email == form_data.username).first()
     if user is None or not verify_password(form_data.password, user.hashed_password):
         record_security_event(db, request, "LOGIN_FAILED_INVALID_CREDENTIALS", user)
         raise HTTPException(
@@ -324,6 +355,11 @@ def refresh_access_token(
         raise unauthorized
 
     presented_hash = hash_token(payload.refresh_token)
+    if is_postgres_session(db):
+        matched_clinic_id = lookup_clinic_id_by_refresh_jti_postgres(db, claims["jti"])
+        if matched_clinic_id is None:
+            raise unauthorized
+        bind_session_tenant(db, matched_clinic_id)
     session = (
         db.query(RefreshSession)
         .filter(RefreshSession.jti == claims["jti"])
@@ -331,6 +367,7 @@ def refresh_access_token(
         .first()
     )
     if session is None or not hmac.compare_digest(session.token_hash, presented_hash):
+        clear_session_tenant(db)
         raise unauthorized
 
     now = _naive_utc_now()

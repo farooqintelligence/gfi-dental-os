@@ -4,7 +4,7 @@ import jwt
 from jwt.exceptions import InvalidTokenError
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import bind_session_tenant, clear_session_tenant, get_db
 from app.core.config import demo_mode_enabled
 from app.core.security import SECRET_KEY, ALGORITHM
 from app.models.models import Clinic, RevokedToken, User, VerificationStatus
@@ -45,9 +45,15 @@ def get_current_user(request: Request, token: str = Depends(oauth2_scheme), db: 
     except InvalidTokenError:
         raise credentials_exception
 
+    if isinstance(token_data.clinic_id, bool) or not isinstance(token_data.clinic_id, int) or token_data.clinic_id <= 0:
+        raise credentials_exception
+
+    bind_session_tenant(db, token_data.clinic_id)
+
     if token_data.jti:
         revoked = db.query(RevokedToken.jti).filter(RevokedToken.jti == token_data.jti).first()
         if revoked is not None:
+            clear_session_tenant(db)
             raise credentials_exception
 
     user = (
@@ -62,6 +68,7 @@ def get_current_user(request: Request, token: str = Depends(oauth2_scheme), db: 
         .first()
     )
     if user is None:
+        clear_session_tenant(db)
         raise credentials_exception
     return user
 
