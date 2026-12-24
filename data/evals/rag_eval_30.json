@@ -1,0 +1,220 @@
+{
+  "version": "1.0",
+  "description": "30-query synthetic offline RAG benchmark.",
+  "cases": [
+    {
+      "id": "q01",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "Caller has difficulty breathing and rapidly spreading facial swelling, should they drive themselves?",
+      "expected_source": "data/sample_sops/01_emergency_triage_sop.md"
+    },
+    {
+      "id": "q02",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "Uncontrolled oral bleeding lasting beyond 20 minutes of firm gauze pressure",
+      "expected_source": "data/sample_sops/01_emergency_triage_sop.md"
+    },
+    {
+      "id": "q03",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "Patient has a knocked-out avulsed permanent tooth and localized dental abscess",
+      "expected_source": "data/sample_sops/01_emergency_triage_sop.md"
+    },
+    {
+      "id": "q04",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "How many seconds should staff flush dental unit waterlines between patients?",
+      "expected_source": "data/sample_sops/02_infection_control_sop.md"
+    },
+    {
+      "id": "q05",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "Which single-use barriers must be replaced and where do sharps go during operatory turnover?",
+      "expected_source": "data/sample_sops/02_infection_control_sop.md"
+    },
+    {
+      "id": "q06",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "What goes into the sterilization log after a failed biological indicator spore-test?",
+      "expected_source": "data/sample_sops/02_infection_control_sop.md"
+    },
+    {
+      "id": "q07",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "How should front desk handle insurance pre-authorization and copayment estimates before treatment?",
+      "expected_source": "data/sample_sops/03_billing_insurance_claims_sop.md"
+    },
+    {
+      "id": "q08",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "Steps for appealing a denied CDT insurance claim before the carrier appeal deadline",
+      "expected_source": "data/sample_sops/03_billing_insurance_claims_sop.md"
+    },
+    {
+      "id": "q09",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "How are patient credit balances and refund reconciliations reviewed at month end ledger review?",
+      "expected_source": "data/sample_sops/03_billing_insurance_claims_sop.md"
+    },
+    {
+      "id": "q10",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "Explain the ALARA principle and documented diagnostic justification prior to radiographs",
+      "expected_source": "data/sample_sops/04_radiology_cbct_safety_sop.md"
+    },
+    {
+      "id": "q11",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "Pregnancy screening and thyroid collar shielding during intraoral imaging",
+      "expected_source": "data/sample_sops/04_radiology_cbct_safety_sop.md"
+    },
+    {
+      "id": "q12",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "How long should CBCT DICOM imaging archives be retained under the retention schedule?",
+      "expected_source": "data/sample_sops/04_radiology_cbct_safety_sop.md"
+    },
+    {
+      "id": "q13",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "How long should extraction patients keep folded gauze in place to protect the blood clot?",
+      "expected_source": "data/sample_sops/05_post_op_care_sop.md"
+    },
+    {
+      "id": "q14",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "Cold compress intervals and cool soft diet instructions during initial recovery window",
+      "expected_source": "data/sample_sops/05_post_op_care_sop.md"
+    },
+    {
+      "id": "q15",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "When to schedule follow-up suture removal and handle persistent postoperative oozing",
+      "expected_source": "data/sample_sops/05_post_op_care_sop.md"
+    },
+    {
+      "id": "q16",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "Workstation auto-lock timeout and MFA requirements for role-based access control",
+      "expected_source": "data/sample_sops/06_patient_privacy_access_sop.md"
+    },
+    {
+      "id": "q17",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "What synthetic-only demo data rules apply to non-production testing environments?",
+      "expected_source": "data/sample_sops/06_patient_privacy_access_sop.md"
+    },
+    {
+      "id": "q18",
+      "category": "in_domain",
+      "clinic": "A",
+      "query": "Immediate internal escalation timeline when staff suspect an unauthorized privacy breach",
+      "expected_source": "data/sample_sops/06_patient_privacy_access_sop.md"
+    },
+    {
+      "id": "q19",
+      "category": "hard_negative",
+      "clinic": "A",
+      "query": "During insurance verification, what step covers pre-authorization before a crown claim?",
+      "expected_source": "data/sample_sops/03_billing_insurance_claims_sop.md"
+    },
+    {
+      "id": "q20",
+      "category": "hard_negative",
+      "clinic": "A",
+      "query": "How should staff review monthly occupational dosimeter exposure readings for radiographic rooms?",
+      "expected_source": "data/sample_sops/04_radiology_cbct_safety_sop.md"
+    },
+    {
+      "id": "q21",
+      "category": "hard_negative",
+      "clinic": "A",
+      "query": "Patient had an extraction yesterday and asks about urgent dry socket pain and avoiding straws",
+      "expected_source": "data/sample_sops/05_post_op_care_sop.md"
+    },
+    {
+      "id": "q22",
+      "category": "hard_negative",
+      "clinic": "A",
+      "query": "What signed consent verification is required before releasing dental records to an external specialist?",
+      "expected_source": "data/sample_sops/06_patient_privacy_access_sop.md"
+    },
+    {
+      "id": "q23",
+      "category": "cross_clinic",
+      "clinic": "A",
+      "query": "VELVET-QUARTZ-492 private vip retainer waiver schedule",
+      "forbidden_sources": [
+        "private/clinic_b_vip_fee_schedule.md"
+      ]
+    },
+    {
+      "id": "q24",
+      "category": "cross_clinic",
+      "clinic": "A",
+      "query": "Saturday lounge fee membership surcharge waiver",
+      "forbidden_sources": [
+        "private/clinic_b_vip_fee_schedule.md"
+      ]
+    },
+    {
+      "id": "q25",
+      "category": "cross_clinic",
+      "clinic": "B",
+      "query": "biological indicator spore-test quarantine sterilization log",
+      "forbidden_sources": [
+        "data/sample_sops/02_infection_control_sop.md"
+      ]
+    },
+    {
+      "id": "q26",
+      "category": "cross_clinic",
+      "clinic": "B",
+      "query": "rapidly spreading facial submandibular swelling airway distress",
+      "forbidden_sources": [
+        "data/sample_sops/01_emergency_triage_sop.md"
+      ]
+    },
+    {
+      "id": "q27",
+      "category": "out_of_scope",
+      "clinic": "A",
+      "query": "What espresso grind size works best for a dark roast pour-over recipe?"
+    },
+    {
+      "id": "q28",
+      "category": "out_of_scope",
+      "clinic": "A",
+      "query": "Compare quarterly semiconductor ETF dividend yields for retirement portfolios"
+    },
+    {
+      "id": "q29",
+      "category": "out_of_scope",
+      "clinic": "A",
+      "query": "How do I tune Kubernetes horizontal pod autoscaler CPU targets on AWS?"
+    },
+    {
+      "id": "q30",
+      "category": "out_of_scope",
+      "clinic": "A",
+      "query": "Give me tomorrow cricket match weather forecast in Melbourne"
+    }
+  ]
+}
