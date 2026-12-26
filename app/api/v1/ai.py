@@ -1,5 +1,7 @@
 import asyncio
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+from app.core.database import get_db
 from app.services.ai_service import GeminiServiceError, process_inbound_call
 from app.api.v1.deps import get_current_user, verify_active_dentist
 from app.models.models import User
@@ -41,6 +43,7 @@ async def simulate_call(
     patient_name: str = "Synthetic Demo Caller",
     intent: str = "General scheduling inquiry",
     current_user: User = Depends(verify_active_dentist),
+    db: Session = Depends(get_db),
 ):
     sample_transcript = f"Patient {patient_name} called regarding {intent}."
     try:
@@ -48,6 +51,7 @@ async def simulate_call(
             clinic_id=current_user.clinic_id,
             clinic_name="GFI Dental OS demo clinic",
             spoken_utterance=sample_transcript,
+            db=db,
         )
     except GeminiServiceError as exc:
         raise HTTPException(

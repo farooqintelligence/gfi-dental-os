@@ -126,6 +126,7 @@ async def handle_inbound_call(
             spoken_utterance=data.spoken_utterance,
             operating_hours=clinic.operating_hours,
             scheduling_context=clinic.scheduling_context,
+            db=db,
         )
     except GeminiServiceError as exc:
         call_event.status = "failed"

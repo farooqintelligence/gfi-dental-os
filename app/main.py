@@ -30,6 +30,7 @@ from app.api.v1 import (
     enterprise,
     fleet_sync,
     license_reviews,
+    model_gateway,
     patients,
     telephony_mesh,
     treatments,
@@ -39,6 +40,7 @@ from app.core.config import demo_mode_enabled, get_app_environment
 from app.core.database import engine
 from app.core.startup import initialize_database_for_startup
 from app.models import models as _models  # noqa: F401
+from app.models import model_gateway as _model_gateway  # noqa: F401
 from app.workforce.database import initialize_workforce_schema
 from app.workforce.worker import WorkforceWorker, workforce_worker_enabled
 
@@ -178,6 +180,7 @@ app.include_router(enterprise.router)
 app.include_router(ecah.router)
 app.include_router(workforce_api.router)
 app.include_router(audit_logs.router)
+app.include_router(model_gateway.router)
 
 
 @app.middleware("http")
