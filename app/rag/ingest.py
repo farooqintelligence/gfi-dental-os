@@ -7,18 +7,17 @@ import math
 import re
 from typing import Any, Protocol, Sequence
 
-from google.genai import types
 from sqlalchemy.orm import Session
 
 from app.core.config import (
-    demo_mode_enabled,
-    external_ai_egress_enabled,
     get_embedding_dim,
     get_embedding_model,
 )
 from app.core.database import set_postgres_tenant_context
+from app.core.model_gateway.gateway import get_model_gateway
+from app.core.model_gateway.types import EmbeddingRequest, ModelGatewayError
 from app.models.models import RagChunk, RagDocument
-from app.services.ai_service import GeminiServiceError, create_gemini_client
+from app.services.ai_service import GeminiServiceError
 
 DEFAULT_CHUNK_TOKENS = 450
 DEFAULT_OVERLAP_TOKENS = 60
@@ -43,10 +42,16 @@ class GeminiEmbeddingAdapter:
         model: str | None = None,
         dimension: int | None = None,
         client: Any | None = None,
+        clinic_id: int | None = None,
+        db: Session | None = None,
+        feature_name: str = "rag_embedding",
     ) -> None:
         self._model = model or get_embedding_model()
         self._dimension = dimension if dimension is not None else get_embedding_dim()
         self._client = client
+        self._clinic_id = clinic_id
+        self._db = db
+        self._feature_name = feature_name
 
     @property
     def model(self) -> str:
@@ -56,21 +61,41 @@ class GeminiEmbeddingAdapter:
     def dimension(self) -> int:
         return self._dimension
 
-    def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
+    def embed_texts(
+        self,
+        texts: Sequence[str],
+        *,
+        clinic_id: int | None = None,
+        db: Session | None = None,
+        feature_name: str | None = None,
+    ) -> list[list[float]]:
         if not texts:
             return []
         if self._client is None:
-            if demo_mode_enabled():
-                raise GeminiServiceError("External embedding calls are disabled in demo mode")
-            if not external_ai_egress_enabled():
-                raise GeminiServiceError(
-                    "External AI data egress is disabled; cannot generate live embeddings"
+            resolved_clinic_id = clinic_id if clinic_id is not None else (self._clinic_id or 0)
+            resolved_db = db if db is not None else self._db
+            resolved_feature = feature_name or self._feature_name
+            try:
+                gw_resp = get_model_gateway().embed_sync(
+                    EmbeddingRequest(
+                        clinic_id=resolved_clinic_id,
+                        feature_name=resolved_feature,
+                        texts=list(texts),
+                        dimension=self._dimension,
+                        model_override=self._model,
+                    ),
+                    db=resolved_db,
+                    commit_ledger=False,
                 )
-            client = create_gemini_client()
-        else:
-            client = self._client
+            except ModelGatewayError as exc:
+                raise GeminiServiceError(str(exc)) from exc
+            for values in gw_resp.vectors:
+                validate_embedding_vector(values, self._dimension)
+            return gw_resp.vectors
 
-        response = client.models.embed_content(
+        from google.genai import types
+
+        response = self._client.models.embed_content(
             model=self._model,
             contents=list(texts),
             config=types.EmbedContentConfig(output_dimensionality=self._dimension),
@@ -236,7 +261,15 @@ def ingest_document(
             f"Embedder dimension {embedder.dimension} does not match configured EMBEDDING_DIM {expected_dim}"
         )
 
-    vectors = embedder.embed_texts([c.content for c in chunks])
+    if isinstance(embedder, GeminiEmbeddingAdapter):
+        vectors = embedder.embed_texts(
+            [c.content for c in chunks],
+            clinic_id=clinic_id,
+            db=db,
+            feature_name="rag_ingest",
+        )
+    else:
+        vectors = embedder.embed_texts([c.content for c in chunks])
     if len(vectors) != len(chunks):
         raise ValueError("Embedder returned a different number of vectors than chunks")
     for vec in vectors:

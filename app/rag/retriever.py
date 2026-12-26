@@ -64,7 +64,17 @@ def retrieve_similar_chunks(
         )
 
     set_postgres_tenant_context(db, clinic_id)
-    query_vectors = embedder.embed_texts([cleaned_query])
+    from app.rag.ingest import GeminiEmbeddingAdapter
+
+    if isinstance(embedder, GeminiEmbeddingAdapter):
+        query_vectors = embedder.embed_texts(
+            [cleaned_query],
+            clinic_id=clinic_id,
+            db=db,
+            feature_name="rag_retrieve",
+        )
+    else:
+        query_vectors = embedder.embed_texts([cleaned_query])
     if len(query_vectors) != 1:
         raise ValueError("Embedder must return exactly one vector for query")
     query_vec = query_vectors[0]

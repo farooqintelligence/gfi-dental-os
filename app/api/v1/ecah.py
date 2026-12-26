@@ -128,7 +128,11 @@ async def emergency_triage(
     current_user: User = Depends(verify_active_dentist),
 ):
     try:
-        result = await ecah_mesh.run_emergency_triage_agent(request.symptoms)
+        result = await ecah_mesh.run_emergency_triage_agent(
+            request.symptoms,
+            clinic_id=current_user.clinic_id,
+            db=db,
+        )
     except GeminiServiceError as exc:
         logger.warning("ECAH triage request failed (%s)", type(exc).__name__)
         raise HTTPException(
@@ -157,7 +161,11 @@ async def compliance_audit(
     current_user: User = Depends(verify_active_dentist),
 ):
     try:
-        result = await ecah_mesh.run_compliance_audit_agent(request.clinical_notes)
+        result = await ecah_mesh.run_compliance_audit_agent(
+            request.clinical_notes,
+            clinic_id=current_user.clinic_id,
+            db=db,
+        )
     except GeminiServiceError as exc:
         logger.warning("ECAH audit request failed (%s)", type(exc).__name__)
         raise HTTPException(

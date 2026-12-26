@@ -73,7 +73,13 @@ async def audit_tooth_action(
             "Return a strict JSON object."
         )
 
-        audit_report = await generate_json_response(system_prompt, user_prompt)
+        audit_report = await generate_json_response(
+            system_prompt,
+            user_prompt,
+            clinic_id=current_user.clinic_id,
+            db=db,
+            feature_name="clinical_tooth_audit",
+        )
 
         is_simulated = bool(audit_report.get("simulated"))
         if is_simulated:
