@@ -31,6 +31,7 @@ from app.api.v1 import (
     fleet_sync,
     license_reviews,
     model_gateway,
+    connectors,
     patients,
     telephony_mesh,
     treatments,
@@ -182,6 +183,7 @@ app.include_router(ecah.router)
 app.include_router(workforce_api.router)
 app.include_router(audit_logs.router)
 app.include_router(model_gateway.router)
+app.include_router(connectors.router)
 
 
 @app.middleware("http")
