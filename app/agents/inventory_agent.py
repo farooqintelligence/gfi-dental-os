@@ -42,7 +42,13 @@ class InventoryAgent:
         user_prompt = f"Low Stock Items: {json.dumps(items_payload)}"
         
         llm_response = require_live_llm_response(
-            await generate_json_response(system_prompt, user_prompt)
+            await generate_json_response(
+                system_prompt,
+                user_prompt,
+                clinic_id=clinic_id,
+                db=db,
+                feature_name="agent_inventory_reorder",
+            )
         )
         try:
             assessment = InventoryAssessment.model_validate(llm_response)

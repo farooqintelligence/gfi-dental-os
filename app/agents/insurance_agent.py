@@ -45,7 +45,13 @@ class InsurancePreAuthAgent:
         user_prompt = f"Diagnosis: {plan.diagnosis}\nProcedure: {plan.procedure_name}\nCost: ${plan.cost}"
         
         llm_response = require_live_llm_response(
-            await generate_json_response(system_prompt, user_prompt)
+            await generate_json_response(
+                system_prompt,
+                user_prompt,
+                clinic_id=clinic_id,
+                db=db,
+                feature_name="agent_insurance_preauth",
+            )
         )
         try:
             assessment = PreAuthAssessment.model_validate(llm_response)

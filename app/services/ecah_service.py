@@ -12,11 +12,12 @@ from datetime import datetime, timezone
 from time import perf_counter
 from typing import Any, Dict, List, Literal, Optional, TypeVar
 
-from google import genai
-from google.genai import types
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
-from app.services.ai_service import GeminiServiceError, create_gemini_client
+from app.core.model_gateway.gateway import get_model_gateway
+from app.core.model_gateway.types import GatewayRequest, ModelGatewayError
+from app.services.ai_service import GeminiServiceError
 from app.services.resilience import call_gemini_resilient
 from app.core.config import demo_mode_enabled, external_ai_egress_enabled
 
@@ -220,18 +221,20 @@ class ECAHMultiAgentMesh:
 
     def __init__(self, api_key: Optional[str] = None, model: str = "gemini-2.5-flash"):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
+        self._model_override = model if model != "gemini-2.5-flash" else None
         self.model = os.getenv("GEMINI_MODEL", model)
-        self.client: Optional[genai.Client] = None
-        if self.api_key and not demo_mode_enabled() and external_ai_egress_enabled():
-            try:
-                self.client = genai.Client(api_key=self.api_key)
-            except Exception as exc:
-                logger.warning("Could not initialize google.genai Client (%s)", type(exc).__name__)
+        self.client = None
 
     # ------------------------------------------------------------------------
     # 1. Emergency Triage Agent (Gemini 2.5 Flash)
     # ------------------------------------------------------------------------
-    async def run_emergency_triage_agent(self, patient_symptoms: str) -> Dict[str, Any]:
+    async def run_emergency_triage_agent(
+        self,
+        patient_symptoms: str,
+        *,
+        clinic_id: int | None = None,
+        db: Session | None = None,
+    ) -> Dict[str, Any]:
         """
         Evaluate emergency dental symptoms targeting Gemini 2.5 Flash.
         Determines triage level (Red/Yellow/Green), priority score (0-100),
@@ -282,29 +285,31 @@ class ECAHMultiAgentMesh:
             "Return ONLY valid JSON matching the schema."
         )
 
-        if not self.client:
-            raise GeminiServiceError(
-                "Gemini is unavailable; configure credentials and explicitly enable external AI data egress."
-            )
         try:
-            response = await self.client.aio.models.generate_content(
-                model=self.model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
+            gw_resp = await get_model_gateway().complete(
+                GatewayRequest(
+                    clinic_id=clinic_id if clinic_id is not None else 0,
+                    feature_name="ecah_mesh_triage",
+                    contents=prompt,
+                    json_mode=True,
                     temperature=0.2,
+                    model_override=self._model_override,
                 ),
+                db=db,
+                commit_ledger=False,
             )
-            if not response.text:
+            if not gw_resp.text:
                 raise GeminiServiceError("Gemini returned an empty triage response.")
-            parsed = json.loads(response.text)
+            parsed = json.loads(gw_resp.text)
             parsed["agent"] = "emergency_triage_agent"
-            parsed["engine"] = f"{self.model} (Live Google GenAI)"
+            parsed["engine"] = f"{gw_resp.model} (ModelGateway:{gw_resp.provider})"
             return parsed
+        except ModelGatewayError as exc:
+            raise GeminiServiceError(str(exc)) from exc
         except GeminiServiceError:
             raise
         except Exception as exc:
-            logger.error("Live Gemini call failed for emergency triage agent (%s)", type(exc).__name__)
+            logger.error("ModelGateway call failed for emergency triage agent (%s)", type(exc).__name__)
             raise GeminiServiceError("Emergency triage model request failed.") from exc
 
     def _fallback_emergency_triage(self, symptoms: str) -> Dict[str, Any]:
@@ -373,7 +378,13 @@ class ECAHMultiAgentMesh:
     # ------------------------------------------------------------------------
     # 2. Compliance Audit Agent (HIPAA / DPDP Standards)
     # ------------------------------------------------------------------------
-    async def run_compliance_audit_agent(self, clinical_notes: str) -> Dict[str, Any]:
+    async def run_compliance_audit_agent(
+        self,
+        clinical_notes: str,
+        *,
+        clinic_id: int | None = None,
+        db: Session | None = None,
+    ) -> Dict[str, Any]:
         """
         Audit clinical documentation targeting Gemini 2.5 Flash for:
         - US HIPAA Security Rule §164.312 (access control, PHI anonymization, audit logs).
@@ -425,29 +436,31 @@ class ECAHMultiAgentMesh:
             "Return ONLY valid JSON matching the schema."
         )
 
-        if not self.client:
-            raise GeminiServiceError(
-                "Gemini is unavailable; configure credentials and explicitly enable external AI data egress."
-            )
         try:
-            response = await self.client.aio.models.generate_content(
-                model=self.model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
+            gw_resp = await get_model_gateway().complete(
+                GatewayRequest(
+                    clinic_id=clinic_id if clinic_id is not None else 0,
+                    feature_name="ecah_mesh_compliance_audit",
+                    contents=prompt,
+                    json_mode=True,
                     temperature=0.1,
+                    model_override=self._model_override,
                 ),
+                db=db,
+                commit_ledger=False,
             )
-            if not response.text:
+            if not gw_resp.text:
                 raise GeminiServiceError("Gemini returned an empty compliance response.")
-            parsed = json.loads(response.text)
+            parsed = json.loads(gw_resp.text)
             parsed["agent"] = "compliance_audit_agent"
-            parsed["engine"] = f"{self.model} (Live Google GenAI)"
+            parsed["engine"] = f"{gw_resp.model} (ModelGateway:{gw_resp.provider})"
             return parsed
+        except ModelGatewayError as exc:
+            raise GeminiServiceError(str(exc)) from exc
         except GeminiServiceError:
             raise
         except Exception as exc:
-            logger.error("Live Gemini call failed for compliance audit agent (%s)", type(exc).__name__)
+            logger.error("ModelGateway call failed for compliance audit agent (%s)", type(exc).__name__)
             raise GeminiServiceError("Compliance audit model request failed.") from exc
 
     def _fallback_compliance_audit(self, notes: str) -> Dict[str, Any]:
@@ -526,7 +539,14 @@ class ECAHMultiAgentMesh:
     # ------------------------------------------------------------------------
     # 3. Dispatcher
     # ------------------------------------------------------------------------
-    async def execute_mesh_workflow(self, workflow_type: str, payload: str) -> Dict[str, Any]:
+    async def execute_mesh_workflow(
+        self,
+        workflow_type: str,
+        payload: str,
+        *,
+        clinic_id: int | None = None,
+        db: Session | None = None,
+    ) -> Dict[str, Any]:
         """
         Dispatcher routing request payload to specific agent or coordinated mesh.
         Supported workflow_type:
@@ -537,7 +557,7 @@ class ECAHMultiAgentMesh:
         w_type = workflow_type.strip().lower()
 
         if w_type in ("emergency_triage", "emergency", "triage"):
-            result = await self.run_emergency_triage_agent(payload)
+            result = await self.run_emergency_triage_agent(payload, clinic_id=clinic_id, db=db)
             return {
                 "workflow_type": "emergency_triage",
                 "status": "success",
@@ -546,7 +566,7 @@ class ECAHMultiAgentMesh:
                 "result": result,
             }
         elif w_type in ("compliance_audit", "compliance", "audit", "hipaa_dpdp"):
-            result = await self.run_compliance_audit_agent(payload)
+            result = await self.run_compliance_audit_agent(payload, clinic_id=clinic_id, db=db)
             return {
                 "workflow_type": "compliance_audit",
                 "status": "success",
@@ -556,8 +576,8 @@ class ECAHMultiAgentMesh:
             }
         elif w_type in ("full_mesh", "all", "orchestrated", "ecah_full_sweep"):
             triage_res, audit_res = await asyncio.gather(
-                self.run_emergency_triage_agent(payload),
-                self.run_compliance_audit_agent(payload),
+                self.run_emergency_triage_agent(payload, clinic_id=clinic_id, db=db),
+                self.run_compliance_audit_agent(payload, clinic_id=clinic_id, db=db),
             )
             return {
                 "workflow_type": "full_mesh",

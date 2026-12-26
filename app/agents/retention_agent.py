@@ -49,7 +49,13 @@ class RetentionAgent:
             user_prompt = f"Last Treatment: {t.procedure_name}\nDate: {t.updated_at.isoformat()}"
 
             llm_response = require_live_llm_response(
-                await generate_json_response(system_prompt, user_prompt)
+                await generate_json_response(
+                    system_prompt,
+                    user_prompt,
+                    clinic_id=clinic_id,
+                    db=db,
+                    feature_name="agent_retention_recall",
+                )
             )
             try:
                 assessment = RecallAssessment.model_validate(llm_response)

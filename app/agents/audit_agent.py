@@ -49,7 +49,13 @@ class ClinicalAuditAgent:
         )
         
         llm_response = require_live_llm_response(
-            await generate_json_response(system_prompt, user_prompt)
+            await generate_json_response(
+                system_prompt,
+                user_prompt,
+                clinic_id=clinic_id,
+                db=db,
+                feature_name="agent_clinical_audit",
+            )
         )
         try:
             assessment = ClinicalSafetyAssessment.model_validate(llm_response)

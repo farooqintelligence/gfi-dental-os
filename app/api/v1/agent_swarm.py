@@ -109,6 +109,7 @@ async def execute_comprehensive_case(
             clinic_id=clinic.id,
             execution_id=execution_id,
             clinical_context=case_context,
+            db=db,
         )
     except Exception as exc:
         mark_idempotency_failed(db, idempotency_record)

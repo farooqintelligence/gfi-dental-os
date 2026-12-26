@@ -8,13 +8,22 @@ import re
 import secrets
 from time import perf_counter
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from google.genai import types
 from pydantic import BaseModel, ValidationError
 
-from app.services.ai_service import GeminiServiceError, create_gemini_client
+from sqlalchemy.orm import Session
+
+from app.core.config import demo_mode_enabled, external_ai_egress_enabled
+from app.core.model_gateway.gateway import get_model_gateway
+from app.core.model_gateway.ledger import load_tenant_policy, record_usage_ledger
+from app.core.model_gateway.types import (
+    BudgetExceededError,
+    CircuitOpenError,
+    EgressBlockedError,
+    GatewayRequest,
+)
 from app.services.ecah_service import (
     AGENTS as ECAH_AGENTS,
     AuditOutput,
@@ -170,9 +179,32 @@ class ClinicAgentSupervisor:
             ),
         }
 
+    def _preflight_egress(self, *, clinic_id: int, db: Session | None, feature_name: str) -> None:
+        policy = load_tenant_policy(db, clinic_id)
+        if demo_mode_enabled():
+            record_usage_ledger(
+                db, clinic_id=clinic_id, request_id=uuid4().hex,
+                feature_name=feature_name, operation_type="json_completion",
+                provider=policy.primary_provider, model=policy.primary_model,
+                fallback_used=False, attempt_count=0, status="blocked_egress",
+                error_code="demo_mode", commit=False,
+            )
+            raise EgressBlockedError("External AI calls disabled in demo mode")
+        if not external_ai_egress_enabled() or not policy.allow_external_egress:
+            record_usage_ledger(
+                db, clinic_id=clinic_id, request_id=uuid4().hex,
+                feature_name=feature_name, operation_type="json_completion",
+                provider=policy.primary_provider, model=policy.primary_model,
+                fallback_used=False, attempt_count=0, status="blocked_egress",
+                error_code="egress_disabled", commit=False,
+            )
+            raise EgressBlockedError(
+                "External AI data egress is disabled; enable global and clinic policy egress before live calls."
+            )
+
     async def _run_agent(
         self,
-        client: Any,
+        db: Session | None,
         clinic_id: int,
         execution_id: str,
         agent_name: str,
@@ -208,17 +240,19 @@ class ClinicAgentSupervisor:
                 "unrelated records, or claim actions that were not performed. Return only JSON matching your schema."
             )
             try:
-                response = await asyncio.wait_for(
-                    client.aio.models.generate_content(
-                        model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                response = await get_model_gateway().complete(
+                    GatewayRequest(
+                        clinic_id=clinic_id,
+                        feature_name=f"swarm_{agent_name}",
                         contents=prompt,
-                        config=types.GenerateContentConfig(response_mime_type="application/json"),
+                        json_mode=True,
+                        timeout_seconds=self._agent_timeout,
                     ),
-                    timeout=self._agent_timeout,
+                    db=db,
+                    commit_ledger=False,
                 )
                 parsed = output_model.model_validate_json(response.text or "")
-                usage = getattr(response, "usage_metadata", None)
-                tokens = int(getattr(usage, "total_token_count", 0) or 0)
+                tokens = int(response.total_tokens or 0)
                 tokens_total += tokens
                 await self._store._record_success(clinic_id, agent_name)
                 trace.append(AgentAttemptTrace(
@@ -233,6 +267,27 @@ class ClinicAgentSupervisor:
                     status="SUCCESS",
                     output=parsed.model_dump(mode="json"),
                     error=None,
+                    execution_latency_ms=round((perf_counter() - total_started) * 1000),
+                    token_consumption=tokens_total,
+                    attempts=attempt,
+                )
+            except (EgressBlockedError, BudgetExceededError, CircuitOpenError) as exc:
+                last_error = "Agent blocked by policy, budget, or circuit breaker"
+                status_val: Literal["CIRCUIT_OPEN", "FAILED"] = (
+                    "CIRCUIT_OPEN" if isinstance(exc, CircuitOpenError) else "FAILED"
+                )
+                trace.append(AgentAttemptTrace(
+                    agent_name=agent_name,
+                    attempt_number=attempt,
+                    status="FAILED",
+                    execution_latency_ms=round((perf_counter() - started) * 1000),
+                    token_consumption=0,
+                ))
+                return AgentExecutionResult(
+                    agent_name=agent_name,
+                    status=status_val,
+                    output=None,
+                    error=last_error,
                     execution_latency_ms=round((perf_counter() - total_started) * 1000),
                     token_consumption=tokens_total,
                     attempts=attempt,
@@ -300,10 +355,11 @@ class ClinicAgentSupervisor:
         clinic_id: int,
         execution_id: str,
         clinical_context: dict[str, Any],
+        db: Session | None = None,
     ) -> SupervisorResult:
         started = perf_counter()
         trace: list[AgentAttemptTrace] = []
-        client = create_gemini_client()
+        self._preflight_egress(clinic_id=clinic_id, db=db, feature_name="swarm_execute")
         try:
             await self._store.write(clinic_id, execution_id, {
                 "clinic_id": clinic_id,
@@ -313,7 +369,7 @@ class ClinicAgentSupervisor:
             })
 
             emergency_result = await self._run_agent(
-                client,
+                db,
                 clinic_id,
                 execution_id,
                 "emergency",
@@ -333,7 +389,7 @@ class ClinicAgentSupervisor:
 
             async def run_agents(names: list[str]) -> list[AgentExecutionResult]:
                 return await asyncio.gather(*(
-                    self._run_agent(client, clinic_id, execution_id, name, *self._agents[name], trace)
+                    self._run_agent(db, clinic_id, execution_id, name, *self._agents[name], trace)
                     for name in names
                 ))
 
@@ -374,13 +430,6 @@ class ClinicAgentSupervisor:
                     execution_id,
                     type(exc).__name__,
                 )
-            try:
-                await client.aio.aclose()
-            except Exception as exc:
-                logger.error(
-                    "Failed to close Gemini client after supervisor execution (exception_type=%s)",
-                    type(exc).__name__,
-                )
 
     async def execute_single_agent(
         self,
@@ -389,10 +438,11 @@ class ClinicAgentSupervisor:
         execution_id: str,
         agent_name: str,
         clinical_context: dict[str, Any],
+        db: Session | None = None,
     ) -> tuple[AgentExecutionResult, list[AgentAttemptTrace]]:
         if agent_name not in self._agents:
             raise AgentSupervisorError("Unknown supervisor agent")
-        client = create_gemini_client()
+        self._preflight_egress(clinic_id=clinic_id, db=db, feature_name=f"swarm_{agent_name}")
         trace: list[AgentAttemptTrace] = []
         try:
             await self._store.write(clinic_id, execution_id, {
@@ -402,7 +452,7 @@ class ClinicAgentSupervisor:
                 "agent_findings": {},
             })
             result = await self._run_agent(
-                client,
+                db,
                 clinic_id,
                 execution_id,
                 agent_name,
@@ -417,14 +467,6 @@ class ClinicAgentSupervisor:
                 logger.error(
                     "Failed to remove transient context for execution %s (exception_type=%s)",
                     execution_id,
-                    type(exc).__name__,
-                )
-            try:
-                await client.aio.aclose()
-            except Exception as exc:
-                logger.error(
-                    "Failed to close Gemini client after %s agent (exception_type=%s)",
-                    agent_name,
                     type(exc).__name__,
                 )
 
