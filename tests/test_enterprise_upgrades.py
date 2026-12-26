@@ -12,7 +12,6 @@ from sqlalchemy import text
 _temp_db_dir = tempfile.TemporaryDirectory(prefix="gfi-upgrade-tests-")
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{os.path.join(_temp_db_dir.name, 'upgrade.db')}")
 os.environ["APP_ENV"] = "test"
-os.environ["DEMO_MODE"] = "true"
 os.environ["ALLOW_EXTERNAL_AI_DATA_EGRESS"] = "false"
 os.environ["GFI_INIT_DATABASE"] = "false"
 os.environ.setdefault("CORS_ALLOWED_ORIGINS", "https://app.example.test")
@@ -38,6 +37,9 @@ from app.models.models import (
 class EnterpriseUpgradeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls._demo_mode_patch = patch.dict(os.environ, {"DEMO_MODE": "true"})
+        cls._demo_mode_patch.start()
+        cls.addClassCleanup(cls._demo_mode_patch.stop)
         Base.metadata.create_all(bind=engine)
         cls.client = TestClient(app)
         cls._cert_dir = tempfile.TemporaryDirectory()
