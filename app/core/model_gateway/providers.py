@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 import inspect
 import ipaddress
@@ -10,6 +11,8 @@ from typing import Any, Protocol, Sequence
 from urllib.parse import urlsplit
 
 from app.core.model_gateway.types import InvalidModelResponseError, ProviderUnavailableError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -187,8 +190,11 @@ class GeminiProviderAdapter:
                     maybe = aclose()
                     if inspect.isawaitable(maybe):
                         await maybe
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to close provider client (exception_type=%s)",
+                        type(exc).__name__,
+                    )
 
     def complete_sync(
         self,
