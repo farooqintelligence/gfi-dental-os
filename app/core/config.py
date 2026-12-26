@@ -46,6 +46,30 @@ def get_database_url() -> str:
     return "sqlite:///./data/gfi_dental_demo.db"
 
 
+def get_migration_database_url() -> str:
+    """Return the database URL used by Alembic migrations.
+
+    Prefers ``MIGRATION_DATABASE_URL`` (owner/migrator credentials) so FastAPI
+    can bind ``DATABASE_URL`` to the least-privilege ``gfi_app_runtime`` role.
+    Falls back to ``DATABASE_URL`` for local SQLite and single-DSN setups.
+    """
+    raw_migration_url = os.environ.get("MIGRATION_DATABASE_URL", "").strip()
+    if raw_migration_url:
+        if raw_migration_url.startswith(("postgres://", "postgresql://", "postgresql+")):
+            return require_postgresql_database_url(
+                raw_migration_url, "MIGRATION_DATABASE_URL"
+            )
+        return normalize_database_url(raw_migration_url)
+
+    raw_database_url = os.environ.get("DATABASE_URL", "").strip()
+    if raw_database_url:
+        if raw_database_url.startswith(("postgres://", "postgresql://", "postgresql+")):
+            return require_postgresql_database_url(raw_database_url, "DATABASE_URL")
+        return normalize_database_url(raw_database_url)
+
+    return get_database_url()
+
+
 def require_postgresql_database_url(database_url: str, setting_name: str) -> str:
     try:
         parsed_url = make_url(database_url)

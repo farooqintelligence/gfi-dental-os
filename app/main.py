@@ -38,7 +38,7 @@ from app.api.v1 import (
 )
 from app.core.config import demo_mode_enabled, get_app_environment
 from app.core.database import engine
-from app.core.startup import initialize_database_for_startup
+from app.core.startup import initialize_database_for_startup, verify_postgres_runtime_role
 from app.models import models as _models  # noqa: F401
 from app.models import model_gateway as _model_gateway  # noqa: F401
 from app.workforce.database import initialize_workforce_schema
@@ -116,6 +116,7 @@ enable_workforce_worker = workforce_worker_enabled()
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
+    verify_postgres_runtime_role()
     if enable_workforce_worker:
         await workforce_worker.start()
     try:

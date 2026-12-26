@@ -1,28 +1,14 @@
 from logging.config import fileConfig
-import os
-
 from sqlalchemy import create_engine, pool
 from dotenv import load_dotenv
 
 from alembic import context
-from app.core.config import (
-    get_database_url,
-    normalize_database_url,
-    require_postgresql_database_url,
-)
+from app.core.config import get_migration_database_url
 
 config = context.config
 load_dotenv(override=False)
 
-raw_database_url = os.environ.get("DATABASE_URL", "").strip()
-if raw_database_url:
-    database_url = (
-        require_postgresql_database_url(raw_database_url, "DATABASE_URL")
-        if raw_database_url.startswith(("postgres://", "postgresql://", "postgresql+"))
-        else normalize_database_url(raw_database_url)
-    )
-else:
-    database_url = get_database_url()
+database_url = get_migration_database_url()
 # Escape '%' for ConfigParser interpolation; never log credentials.
 config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 

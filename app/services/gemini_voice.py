@@ -1,10 +1,21 @@
 """Experimental Gemini Live bidirectional voice helper (not wired to booking tools)."""
 from google.genai import types
+
+from app.core.config import external_ai_egress_enabled
 from app.services.ai_service import create_gemini_client
 
 
-async def create_gemini_live_session():
+async def create_gemini_live_session(*, tenant_egress_allowed: bool = False):
     """Open a Gemini Live audio session with read-only triage guidance."""
+    if not external_ai_egress_enabled():
+        raise PermissionError(
+            "External AI data egress is disabled by deployment policy for Gemini Live voice sessions."
+        )
+    if not tenant_egress_allowed:
+        raise PermissionError(
+            "Tenant AI policy does not permit external AI egress for Gemini Live voice sessions."
+        )
+
     client = create_gemini_client()
     model_id = "gemini-2.5-flash"
 

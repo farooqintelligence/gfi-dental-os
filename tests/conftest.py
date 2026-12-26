@@ -35,6 +35,7 @@ if not _ALREADY_BOOTSTRAPPED:
     # Force safe, deterministic environment values (never read from .env).
     os.environ["APP_ENV"] = "test"
     os.environ["DATABASE_URL"] = f"sqlite:///{_ISOLATED_CLINIC_DB}"
+    os.environ["MIGRATION_DATABASE_URL"] = ""
     os.environ["GFI_WORKFORCE_DATABASE_URL"] = f"sqlite:///{_ISOLATED_WORKFORCE_DB}"
     os.environ["JWT_SECRET_KEY"] = "pytest-synthetic-jwt-secret-key-at-least-32-chars"
     os.environ["DEMO_MODE"] = "false"
