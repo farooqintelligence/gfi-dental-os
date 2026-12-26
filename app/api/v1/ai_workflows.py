@@ -62,6 +62,7 @@ async def run_ai_workflow(
             clinic_id=clinic_id,
             workflow=request.workflow,
             clinical_data=clinical_data,
+            db=db,
         )
     except GeminiServiceError as exc:
         logger.warning("Gemini workflow failed for clinic %s (%s)", clinic_id, type(exc).__name__)

@@ -35,7 +35,7 @@ os.environ["CORS_ALLOWED_ORIGINS"] = "https://app.example.test"
 os.environ["JWT_SECRET_KEY"] = "phase1-unittest-secret-key-at-least-32-characters"
 
 from app.main import app, unhandled_exception_handler
-from app.core.database import SessionLocal, engine
+from app.core.database import Base, SessionLocal, engine
 from app.core.security import create_access_token, get_password_hash
 from app.models.models import (
     AuditLog,
@@ -66,6 +66,7 @@ from app.agents.retention_agent import RetentionAgent
 class Phase1SecurityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        Base.metadata.create_all(bind=engine)
         cls.client = TestClient(app)
         cls.db = SessionLocal()
 
@@ -661,6 +662,7 @@ class Phase1SecurityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("synthetic provider detail", response.text)
 
+    @patch.dict(os.environ, {"DEMO_MODE": "true"})
     def test_clinical_audit_provider_failure_is_not_returned_as_fallback_success(self):
         marker = "synthetic provider detail"
         with (
@@ -745,6 +747,7 @@ class Phase1SecurityTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 404)
 
+    @patch.dict(os.environ, {"DEMO_MODE": "true"})
     def test_clinical_audit_prompt_excludes_patient_identity(self):
         with patch(
             "app.api.v1.clinical.generate_json_response",
@@ -870,6 +873,7 @@ class Phase1SecurityTests(unittest.TestCase):
         self.assertNotIn(marker, "\n".join(captured.output))
         self.assertIn("exception_type=RuntimeError", "\n".join(captured.output))
 
+    @patch.dict(os.environ, {"DEMO_MODE": "true"})
     def test_clinical_audit_demo_result_is_explicitly_simulated(self):
         with patch(
             "app.api.v1.clinical.generate_json_response",

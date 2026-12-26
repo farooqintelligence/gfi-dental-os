@@ -101,7 +101,7 @@ async def execute_workflow(
     }
 
     try:
-        agent_results, total_execution_ms = await execute_ecah_agents(clinic.id, context)
+        agent_results, total_execution_ms = await execute_ecah_agents(clinic.id, context, db=db)
     except GeminiServiceError as exc:
         mark_idempotency_failed(db, idempotency_record)
         logger.warning("ECAH engine could not start for clinic %s (%s)", clinic.id, type(exc).__name__)

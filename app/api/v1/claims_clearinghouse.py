@@ -103,6 +103,7 @@ async def audit_and_submit_claim(
             procedure_codes=request.procedure_codes,
             insurance_provider_rules=request.insurance_provider_rules,
             regional_tariffs=request.regional_tariffs,
+            db=db,
         )
     except GeminiServiceError as exc:
         mark_idempotency_failed(db, idempotency_record)

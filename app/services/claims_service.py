@@ -5,11 +5,11 @@ import re
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 
-from google.genai import types
+from typing import Any
 from pydantic import BaseModel, Field
 
-from app.services.ai_service import GeminiServiceError, create_gemini_client
-from app.services.resilience import call_gemini_resilient
+from app.core.model_gateway import GatewayRequest, ModelGatewayError, get_model_gateway
+from app.services.ai_service import GeminiServiceError
 from app.core.config import demo_mode_enabled
 
 logger = logging.getLogger(__name__)
@@ -29,6 +29,7 @@ async def audit_claim(
     procedure_codes: list[str],
     insurance_provider_rules: str,
     regional_tariffs: dict[str, Decimal],
+    db: Any | None = None,
 ) -> dict[str, object]:
     if demo_mode_enabled():
         approved_codes = sorted(set(procedure_codes) & regional_tariffs.keys())
@@ -47,7 +48,6 @@ async def audit_claim(
             "estimated_payout": estimated_payout,
         }
 
-    client = create_gemini_client()
     prompt = f"""
 Review a proposed dental insurance claim. This is advisory pre-submission review, not an insurer decision.
 Use only the supplied treatment description, CDT codes, provider rules, and tariff values.
@@ -69,24 +69,15 @@ Regional tariff amounts: {regional_tariffs}
             timeout_seconds = min(max(float(os.getenv("CLAIMS_AI_TIMEOUT_SECONDS", "12")), 1.0), 30.0)
         except ValueError:
             timeout_seconds = 12.0
-        response, _ = await call_gemini_resilient(
-            clinic_id=clinic_id,
-            gateway="claims-audit",
-            timeout_seconds=timeout_seconds,
-            max_attempts=2,
-            operation=lambda: client.aio.models.generate_content(
-                    model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-                    contents=prompt,
-                    config=types.GenerateContentConfig(response_mime_type="application/json"),
-            ),
+        response = await get_model_gateway().complete(
+            GatewayRequest(clinic_id=clinic_id, feature_name="claims-audit",
+                           contents=prompt, json_mode=True, timeout_seconds=timeout_seconds),
+            db=db, commit_ledger=True,
         )
+    except ModelGatewayError as exc:
+        raise GeminiServiceError(str(exc)) from exc
     except Exception as exc:
         raise GeminiServiceError("Claims audit model request failed") from exc
-    finally:
-        try:
-            await client.aio.aclose()
-        except Exception as exc:
-            logger.warning("Failed to close Gemini client after claims audit (%s)", type(exc).__name__)
 
     try:
         assessment = ClaimsAssessment.model_validate_json(response.text or "")
