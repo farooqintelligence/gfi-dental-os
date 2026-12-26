@@ -53,6 +53,86 @@ jobs:
       - name: Run pytest suite (offline demo mode, egress disabled)
         run: python -m pytest -q tests
 
+  postgres-rls:
+    name: PostgreSQL 17 Live RLS (gfi_app_runtime)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg17
+        env:
+          POSTGRES_DB: gfi_dental_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d gfi_dental_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      DEMO_MODE: "false"
+      ALLOW_EXTERNAL_AI_DATA_EGRESS: "false"
+      JWT_SECRET_KEY: "ci-only-synthetic-jwt-secret-key-at-least-32-chars"
+      MIGRATION_DATABASE_URL: "postgresql+psycopg://postgres:ci_postgres_password@127.0.0.1:5432/gfi_dental_ci"
+      DATABASE_URL: "postgresql+psycopg://gfi_app_runtime:ci_runtime_password@127.0.0.1:5432/gfi_dental_ci"
+      TEST_DATABASE_URL: "postgresql+psycopg://postgres:ci_postgres_password@127.0.0.1:5432/gfi_dental_ci"
+      TEST_RUNTIME_DATABASE_URL: "postgresql+psycopg://gfi_app_runtime:ci_runtime_password@127.0.0.1:5432/gfi_dental_ci"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install backend and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Provision gfi_app_runtime, migrate via MIGRATION_DATABASE_URL, and apply grants
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
+          from psycopg import sql
+
+          dsn = os.environ["MIGRATION_DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://", 1)
+          with psycopg.connect(dsn, autocommit=True) as conn:
+              with conn.cursor() as cur:
+                  cur.execute("SELECT 1 FROM pg_roles WHERE rolname = 'gfi_app_runtime'")
+                  if cur.fetchone() is None:
+                      cur.execute(
+                          sql.SQL(
+                              "CREATE ROLE gfi_app_runtime LOGIN NOSUPERUSER NOCREATEDB "
+                              "NOCREATEROLE NOBYPASSRLS NOREPLICATION PASSWORD {}"
+                          ).format(sql.Literal("ci_runtime_password"))
+                      )
+          PY
+          python -m alembic upgrade head
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import psycopg
+
+          dsn = os.environ["MIGRATION_DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://", 1)
+          script = Path("ops/sql/provision_gfi_app_runtime.sql").read_text(encoding="utf-8")
+          with psycopg.connect(dsn) as conn:
+              with conn.cursor() as cur:
+                  cur.execute(script)
+              conn.commit()
+          PY
+
+      - name: Run live PostgreSQL RLS isolation suite
+        run: python -m pytest -m postgres -v tests/test_postgres_rls_live.py tests/test_pytest_isolation.py
+
   frontend:
     name: Frontend Lint, Typecheck & Build
     runs-on: ubuntu-latest

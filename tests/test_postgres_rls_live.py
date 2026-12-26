@@ -1,0 +1,336 @@
+"""Live PostgreSQL RLS enforcement tests executed under gfi_app_runtime (NOBYPASSRLS).
+
+Skipped automatically when ``TEST_DATABASE_URL`` is unset (see ``tests/conftest.py``).
+Executed in GitHub Actions against a live ``pgvector/pgvector:0.8.7-pg17`` container.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+
+from app.core.config import normalize_database_url
+from app.core.startup import verify_postgres_runtime_role
+from app.models.enterprise_saas import EnterpriseContract, TenantEnterprise
+from app.models.models import Clinic, Patient, User, VerificationStatus
+
+
+def _sqlstate(exc: DBAPIError) -> str:
+    return (
+        getattr(exc.orig, "sqlstate", None)
+        or getattr(exc.orig, "pgcode", None)
+        or type(exc.orig).__name__
+    )
+
+
+def _owner_engine():
+    dsn = os.environ["TEST_DATABASE_URL"].strip()
+    return create_engine(normalize_database_url(dsn), pool_pre_ping=True)
+
+
+def _try_nested(conn, fn):
+    sp = conn.begin_nested()
+    try:
+        res = fn()
+        sp.commit()
+        return ("OK", res)
+    except DBAPIError as exc:
+        sp.rollback()
+        return ("BLOCKED", _sqlstate(exc))
+
+
+def _switch_to_runtime_role(conn) -> None:
+    sp_set = conn.begin_nested()
+    try:
+        conn.execute(text("SET LOCAL ROLE gfi_app_runtime"))
+        sp_set.commit()
+        return
+    except DBAPIError:
+        sp_set.rollback()
+
+    sp_grant = conn.begin_nested()
+    try:
+        conn.execute(text("GRANT gfi_app_runtime TO CURRENT_USER WITH SET TRUE"))
+        sp_grant.commit()
+    except DBAPIError:
+        sp_grant.rollback()
+        conn.execute(text("GRANT gfi_app_runtime TO CURRENT_USER"))
+    conn.execute(text("SET LOCAL ROLE gfi_app_runtime"))
+
+
+@pytest.mark.postgres
+def test_runtime_role_direct_connection_and_startup_guard():
+    """Verify gfi_app_runtime attributes, startup guard, and alembic_version denial."""
+    owner_eng = _owner_engine()
+    runtime_dsn = os.environ.get("TEST_RUNTIME_DATABASE_URL", "").strip()
+    runtime_eng = (
+        create_engine(normalize_database_url(runtime_dsn), pool_pre_ping=True)
+        if runtime_dsn
+        else None
+    )
+    try:
+        with owner_eng.connect() as conn:
+            role_row = conn.execute(
+                text(
+                    "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, "
+                    "       rolbypassrls, rolreplication "
+                    "FROM pg_roles WHERE rolname = 'gfi_app_runtime'"
+                )
+            ).mappings().one()
+            assert role_row["rolcanlogin"] is True
+            assert role_row["rolsuper"] is False
+            assert role_row["rolcreatedb"] is False
+            assert role_row["rolcreaterole"] is False
+            assert role_row["rolbypassrls"] is False
+            assert role_row["rolreplication"] is False
+
+        with patch.dict(os.environ, {"APP_ENV": "production"}, clear=False):
+            with pytest.raises(RuntimeError, match="bypasses RLS"):
+                verify_postgres_runtime_role(owner_eng)
+
+        if runtime_eng is not None:
+            with patch.dict(os.environ, {"APP_ENV": "production"}, clear=False):
+                info = verify_postgres_runtime_role(runtime_eng)
+            assert info == {
+                "role_name": "gfi_app_runtime",
+                "is_superuser": False,
+                "bypass_rls": False,
+            }
+            with runtime_eng.connect() as rconn:
+                tx = rconn.begin()
+                try:
+                    assert _try_nested(
+                        rconn,
+                        lambda: rconn.execute(
+                            text("SELECT COUNT(*) FROM public.alembic_version")
+                        ).scalar(),
+                    ) == ("BLOCKED", "42501")
+                    tag = uuid.uuid4().hex[:8]
+                    assert (
+                        rconn.execute(
+                            text("SELECT public.rls_email_exists(:email)"),
+                            {"email": f"ci-missing-{tag}@example.test"},
+                        ).scalar()
+                        is False
+                    )
+                finally:
+                    tx.rollback()
+    finally:
+        owner_eng.dispose()
+        if runtime_eng is not None:
+            runtime_eng.dispose()
+
+
+@pytest.mark.postgres
+def test_clinic_and_enterprise_rls_isolation_under_gfi_app_runtime():
+    """Prove fail-closed clinic & enterprise-admin RLS in a rolled-back live transaction."""
+    owner_eng = _owner_engine()
+    tag = uuid.uuid4().hex[:10]
+    synthetic_hash = f"ci-synthetic-hash-{tag}"
+    try:
+        with owner_eng.connect() as conn:
+            tx = conn.begin()
+            try:
+                sess = Session(bind=conn)
+                c1 = Clinic(
+                    name=f"CI Clinic One {tag}",
+                    license_number=f"CI1-{tag[:6].upper()}",
+                    issuing_council="CI Dental Council",
+                    verification_status=VerificationStatus.VERIFIED,
+                    subscription_status="active",
+                )
+                c2 = Clinic(
+                    name=f"CI Clinic Two {tag}",
+                    license_number=f"CI2-{tag[:6].upper()}",
+                    issuing_council="CI Dental Council",
+                    verification_status=VerificationStatus.VERIFIED,
+                    subscription_status="active",
+                )
+                sess.add_all([c1, c2])
+                sess.flush()
+
+                u1 = User(
+                    clinic_id=c1.id,
+                    email=f"u1-{tag}@example.test",
+                    full_name="Clinic One Admin",
+                    hashed_password=synthetic_hash,
+                    role="CLINIC_ADMIN",
+                    license_number=c1.license_number,
+                    issuing_council=c1.issuing_council,
+                    verification_status=VerificationStatus.VERIFIED,
+                )
+                p1 = Patient(
+                    clinic_id=c1.id,
+                    name=f"Patient One {tag}",
+                    age=31,
+                    gender="Other",
+                    phone="5550101",
+                )
+                p2 = Patient(
+                    clinic_id=c2.id,
+                    name=f"Patient Two {tag}",
+                    age=29,
+                    gender="Other",
+                    phone="5550102",
+                )
+                ent = TenantEnterprise(
+                    name=f"CI DSO {tag}",
+                    region="UAE",
+                    compliance_framework="HIPAA_DPDP",
+                )
+                sess.add_all([u1, p1, p2, ent])
+                sess.flush()
+                sess.add(
+                    EnterpriseContract(
+                        tenant_id=ent.id,
+                        contract_title=f"CI SLA {tag}",
+                        sla_terms="99.9%",
+                        status="Active",
+                    )
+                )
+                sess.flush()
+
+                c1_id, c2_id, ent_id = c1.id, c2.id, ent.id
+
+                _switch_to_runtime_role(conn)
+                assert conn.execute(text("SELECT current_user")).scalar_one() == "gfi_app_runtime"
+
+                # 1. Clinic RLS: unset, empty, and malformed context fail closed
+                conn.execute(text("RESET app.current_clinic_id"))
+                assert conn.execute(text("SELECT COUNT(*) FROM public.patients")).scalar() == 0
+                assert conn.execute(text("SELECT COUNT(*) FROM public.clinics")).scalar() == 0
+                assert _try_nested(
+                    conn,
+                    lambda: conn.execute(
+                        text(
+                            "INSERT INTO public.patients (clinic_id, name, age, gender, phone) "
+                            "VALUES (:cid, 'Denied', 30, 'Other', '5550199')"
+                        ),
+                        {"cid": c1_id},
+                    ),
+                ) == ("BLOCKED", "42501")
+
+                conn.execute(text("SELECT set_config('app.current_clinic_id', '', true)"))
+                assert conn.execute(text("SELECT COUNT(*) FROM public.patients")).scalar() == 0
+
+                conn.execute(text("SELECT set_config('app.current_clinic_id', 'not-an-int', true)"))
+                assert _try_nested(
+                    conn,
+                    lambda: conn.execute(text("SELECT COUNT(*) FROM public.patients")).scalar(),
+                ) == ("BLOCKED", "22P02")
+
+                # 2. Clinic 1 isolation: own read/write allowed, cross-tenant denied
+                conn.execute(
+                    text("SELECT set_config('app.current_clinic_id', :cid, true)"),
+                    {"cid": str(c1_id)},
+                )
+                seen_c1 = conn.execute(
+                    text("SELECT clinic_id FROM public.patients ORDER BY id")
+                ).scalars().all()
+                assert seen_c1 == [c1_id]
+                assert (
+                    conn.execute(
+                        text(
+                            "INSERT INTO public.patients (clinic_id, name, age, gender, phone) "
+                            "VALUES (:cid, 'Allowed C1', 35, 'Other', '5550103')"
+                        ),
+                        {"cid": c1_id},
+                    ).rowcount
+                    == 1
+                )
+                assert _try_nested(
+                    conn,
+                    lambda: conn.execute(
+                        text(
+                            "INSERT INTO public.patients (clinic_id, name, age, gender, phone) "
+                            "VALUES (:cid, 'Cross Tenant', 35, 'Other', '5550104')"
+                        ),
+                        {"cid": c2_id},
+                    ),
+                ) == ("BLOCKED", "42501")
+                assert (
+                    conn.execute(
+                        text("UPDATE public.patients SET name = 'Mutated' WHERE clinic_id = :cid"),
+                        {"cid": c2_id},
+                    ).rowcount
+                    == 0
+                )
+
+                # 3. Clinic 2 isolation: cannot see Clinic 1 rows
+                conn.execute(
+                    text("SELECT set_config('app.current_clinic_id', :cid, true)"),
+                    {"cid": str(c2_id)},
+                )
+                assert (
+                    conn.execute(
+                        text("SELECT COUNT(*) FROM public.patients WHERE clinic_id = :cid"),
+                        {"cid": c1_id},
+                    ).scalar()
+                    == 0
+                )
+
+                # 4. Enterprise admin RLS: fail closed unless app.enterprise_admin='true'
+                conn.execute(text("RESET app.enterprise_admin"))
+                assert (
+                    conn.execute(
+                        text("SELECT COUNT(*) FROM public.tenant_enterprises WHERE id = :id"),
+                        {"id": ent_id},
+                    ).scalar()
+                    == 0
+                )
+                assert _try_nested(
+                    conn,
+                    lambda: conn.execute(
+                        text(
+                            "INSERT INTO public.tenant_enterprises "
+                            "(name, region, compliance_framework, created_at) "
+                            "VALUES (:n, 'IN', 'DPDP', CURRENT_TIMESTAMP)"
+                        ),
+                        {"n": f"Denied DSO {tag}"},
+                    ),
+                ) == ("BLOCKED", "42501")
+
+                conn.execute(text("SELECT set_config('app.enterprise_admin', 'true', true)"))
+                assert (
+                    conn.execute(
+                        text("SELECT COUNT(*) FROM public.tenant_enterprises WHERE id = :id"),
+                        {"id": ent_id},
+                    ).scalar()
+                    == 1
+                )
+                assert (
+                    conn.execute(
+                        text("SELECT COUNT(*) FROM public.enterprise_contracts WHERE tenant_id = :id"),
+                        {"id": ent_id},
+                    ).scalar()
+                    == 1
+                )
+
+                # 5. SECURITY DEFINER auth helpers & sequence allocation work as gfi_app_runtime
+                assert (
+                    conn.execute(
+                        text("SELECT public.rls_lookup_clinic_id_by_user_email(:e)"),
+                        {"e": f"u1-{tag}@example.test"},
+                    ).scalar()
+                    == c1_id
+                )
+                assert conn.execute(text("SELECT nextval('public.clinics_id_seq')")).scalar() > 0
+                conn.execute(
+                    text("SELECT public.rls_insert_anonymous_security_audit('CI_RLS_SMOKE', '127.0.0.1')")
+                )
+                assert _try_nested(
+                    conn,
+                    lambda: conn.execute(
+                        text("SELECT COUNT(*) FROM public.alembic_version")
+                    ).scalar(),
+                ) == ("BLOCKED", "42501")
+            finally:
+                tx.rollback()
+    finally:
+        owner_eng.dispose()
