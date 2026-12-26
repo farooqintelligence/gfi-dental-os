@@ -184,6 +184,8 @@ app.include_router(workforce_api.router)
 app.include_router(audit_logs.router)
 app.include_router(model_gateway.router)
 app.include_router(connectors.router)
+from app.api.v1 import governance
+app.include_router(governance.router)
 
 
 @app.middleware("http")
