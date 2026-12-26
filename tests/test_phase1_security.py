@@ -27,7 +27,7 @@ temporary_database_path = os.path.join(
     "phase1-security.db",
 )
 
-os.environ["DATABASE_URL"] = f"sqlite:///{temporary_database_path}"
+os.environ.setdefault("DATABASE_URL", f"sqlite:///{temporary_database_path}")
 os.environ["GFI_INIT_DATABASE"] = "true"
 os.environ["GFI_SEED_DEMO_DATA"] = "false"
 os.environ.setdefault("APP_ENV", "development")

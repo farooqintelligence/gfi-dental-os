@@ -9,6 +9,7 @@ from app.core.config import get_database_url
 
 SQLALCHEMY_DATABASE_URL = get_database_url()
 TENANT_CLINIC_ID_KEY = "tenant_clinic_id"
+ENTERPRISE_ADMIN_KEY = "enterprise_admin"
 
 engine_options: dict = {}
 if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):
@@ -43,13 +44,18 @@ def _validate_clinic_id(clinic_id: int) -> None:
 
 @event.listens_for(Session, "after_begin")
 def _bind_tenant_on_begin(session: Session, _transaction, connection) -> None:
-    tenant_clinic_id = session.info.get(TENANT_CLINIC_ID_KEY)
-    if tenant_clinic_id is None or connection.dialect.name != "postgresql":
+    if connection.dialect.name != "postgresql":
         return
-    connection.execute(
-        text("SELECT set_config('app.current_clinic_id', :clinic_id, true)"),
-        {"clinic_id": str(tenant_clinic_id)},
-    )
+    tenant_clinic_id = session.info.get(TENANT_CLINIC_ID_KEY)
+    if tenant_clinic_id is not None:
+        connection.execute(
+            text("SELECT set_config('app.current_clinic_id', :clinic_id, true)"),
+            {"clinic_id": str(tenant_clinic_id)},
+        )
+    if session.info.get(ENTERPRISE_ADMIN_KEY) is True:
+        connection.execute(
+            text("SELECT set_config('app.enterprise_admin', 'true', true)")
+        )
 
 
 def set_postgres_tenant_context(db: Session, clinic_id: int) -> None:
@@ -89,6 +95,25 @@ def clear_session_tenant(db: Session) -> None:
         db.execute(text("SELECT set_config('app.current_clinic_id', '', true)"))
 
 
+def bind_enterprise_admin(db: Session) -> None:
+    """Persist platform-admin flag on ``db.info`` for transaction-local enterprise RLS."""
+    db.info[ENTERPRISE_ADMIN_KEY] = True
+    if db.in_transaction():
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('app.enterprise_admin', 'true', true)"))
+
+
+def clear_enterprise_admin(db: Session) -> None:
+    """Remove platform-admin flag from ``db.info`` and clear active PostgreSQL GUC."""
+    db.info.pop(ENTERPRISE_ADMIN_KEY, None)
+    if not db.in_transaction():
+        return
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.enterprise_admin', 'false', true)"))
+
+
 @contextmanager
 def scoped_tenant_context(db: Session, clinic_id: int):
     """Temporarily bind ``clinic_id`` for controlled cross-tenant or worker operations."""
@@ -114,4 +139,6 @@ def get_db():
     try:
         yield db
     finally:
+        db.info.pop(TENANT_CLINIC_ID_KEY, None)
+        db.info.pop(ENTERPRISE_ADMIN_KEY, None)
         db.close()
