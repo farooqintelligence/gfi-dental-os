@@ -334,3 +334,161 @@ def test_clinic_and_enterprise_rls_isolation_under_gfi_app_runtime():
                 tx.rollback()
     finally:
         owner_eng.dispose()
+
+
+@pytest.mark.postgres
+def test_m2_connector_tables_rls_isolation_under_gfi_app_runtime():
+    """Verify M2 Connector Gateway tables enforce clinic-scoped RLS under gfi_app_runtime."""
+    from app.models.connectors import (
+        ConnectorConnection,
+        ConnectorSyncJob,
+        ExternalRecord,
+    )
+
+    owner_eng = _owner_engine()
+    tag = uuid.uuid4().hex[:10]
+    try:
+        with owner_eng.connect() as conn:
+            tx = conn.begin()
+            try:
+                sess = Session(bind=conn)
+                c1 = Clinic(
+                    name=f"M2 RLS Clinic One {tag}",
+                    license_number=f"M2A-{tag[:6].upper()}",
+                    issuing_council="CI Dental Council",
+                    verification_status=VerificationStatus.VERIFIED,
+                    subscription_status="active",
+                )
+                c2 = Clinic(
+                    name=f"M2 RLS Clinic Two {tag}",
+                    license_number=f"M2B-{tag[:6].upper()}",
+                    issuing_council="CI Dental Council",
+                    verification_status=VerificationStatus.VERIFIED,
+                    subscription_status="active",
+                )
+                sess.add_all([c1, c2])
+                sess.flush()
+
+                conn1 = ConnectorConnection(
+                    clinic_id=c1.id,
+                    provider="synthetic_pms",
+                    display_name="Clinic 1 PMS",
+                    auth_ref=f"synthetic://c1-{tag}",
+                    source_clinic_id=f"EXT-C1-{tag}",
+                    capabilities_json={"patient": {"read": True}},
+                    config_json={},
+                    status="active",
+                )
+                conn2 = ConnectorConnection(
+                    clinic_id=c2.id,
+                    provider="synthetic_pms",
+                    display_name="Clinic 2 PMS",
+                    auth_ref=f"synthetic://c2-{tag}",
+                    source_clinic_id=f"EXT-C2-{tag}",
+                    capabilities_json={"patient": {"read": True}},
+                    config_json={},
+                    status="active",
+                )
+                sess.add_all([conn1, conn2])
+                sess.flush()
+
+                sess.add_all(
+                    [
+                        ExternalRecord(
+                            clinic_id=c1.id,
+                            connection_id=conn1.id,
+                            source_system="synthetic_pms",
+                            entity_type="patient",
+                            internal_id=101,
+                            external_id=f"PAT-C1-{tag}",
+                            source_clinic_id=conn1.source_clinic_id,
+                            source_version="v1",
+                            mapping_version="1.0.0",
+                            payload_sha256="a" * 64,
+                            reconciliation_status="reconciled",
+                        ),
+                        ExternalRecord(
+                            clinic_id=c2.id,
+                            connection_id=conn2.id,
+                            source_system="synthetic_pms",
+                            entity_type="patient",
+                            internal_id=202,
+                            external_id=f"PAT-C2-{tag}",
+                            source_clinic_id=conn2.source_clinic_id,
+                            source_version="v1",
+                            mapping_version="1.0.0",
+                            payload_sha256="b" * 64,
+                            reconciliation_status="reconciled",
+                        ),
+                        ConnectorSyncJob(
+                            clinic_id=c1.id,
+                            connection_id=conn1.id,
+                            job_key=f"m2-rls-c1-{tag}",
+                            entity_types_json=["patient"],
+                            status="succeeded",
+                            summary_json={},
+                        ),
+                        ConnectorSyncJob(
+                            clinic_id=c2.id,
+                            connection_id=conn2.id,
+                            job_key=f"m2-rls-c2-{tag}",
+                            entity_types_json=["patient"],
+                            status="succeeded",
+                            summary_json={},
+                        ),
+                    ]
+                )
+                sess.flush()
+                c1_id, c2_id = c1.id, c2.id
+
+                _switch_to_runtime_role(conn)
+
+                # Unset context fails closed across all 3 M2 tables
+                conn.execute(text("RESET app.current_clinic_id"))
+                for tbl in ("connector_connections", "external_records", "connector_sync_jobs"):
+                    assert conn.execute(text(f"SELECT COUNT(*) FROM public.{tbl}")).scalar() == 0
+
+                # Clinic 1 context sees only Clinic 1 rows and cannot write Clinic 2 rows
+                conn.execute(
+                    text("SELECT set_config('app.current_clinic_id', :cid, true)"),
+                    {"cid": str(c1_id)},
+                )
+                for tbl in ("connector_connections", "external_records", "connector_sync_jobs"):
+                    cids = conn.execute(
+                        text(f"SELECT clinic_id FROM public.{tbl}")
+                    ).scalars().all()
+                    assert cids == [c1_id]
+
+                assert _try_nested(
+                    conn,
+                    lambda: conn.execute(
+                        text(
+                            "INSERT INTO public.connector_connections "
+                            "(clinic_id, provider, display_name, auth_ref, source_clinic_id, "
+                            " system_of_record_policy, conflict_policy, capabilities_json, "
+                            " config_json, status, created_at, updated_at) "
+                            "VALUES (:cid, 'synthetic_pms', 'Cross', 'synthetic://x', :scid, "
+                            " 'external_authoritative', 'manual_review', '{}'::jsonb, '{}'::jsonb, "
+                            " 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                        ),
+                        {"cid": c2_id, "scid": f"CROSS-{tag}"},
+                    ),
+                ) == ("BLOCKED", "42501")
+
+                # Clinic 2 context cannot see Clinic 1 rows
+                conn.execute(
+                    text("SELECT set_config('app.current_clinic_id', :cid, true)"),
+                    {"cid": str(c2_id)},
+                )
+                for tbl in ("connector_connections", "external_records", "connector_sync_jobs"):
+                    assert (
+                        conn.execute(
+                            text(f"SELECT COUNT(*) FROM public.{tbl} WHERE clinic_id = :cid"),
+                            {"cid": c1_id},
+                        ).scalar()
+                        == 0
+                    )
+            finally:
+                tx.rollback()
+    finally:
+        owner_eng.dispose()

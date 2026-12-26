@@ -19,6 +19,7 @@ from app.core.database import Base
 from app.models import models as _models  # noqa: F401
 from app.models import enterprise_saas as _enterprise_saas  # noqa: F401
 from app.models import model_gateway as _model_gateway  # noqa: F401
+from app.models import connectors as _connectors  # noqa: F401
 
 target_metadata = Base.metadata
 
