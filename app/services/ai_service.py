@@ -3,7 +3,6 @@ import os
 from typing import Any
 
 from google import genai
-from google.genai import types
 from app.core.config import demo_mode_enabled, external_ai_egress_enabled
 
 
