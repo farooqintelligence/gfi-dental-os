@@ -445,19 +445,24 @@ def test_m2_connector_tables_rls_isolation_under_gfi_app_runtime():
 
                 # Unset context fails closed across all 3 M2 tables
                 conn.execute(text("RESET app.current_clinic_id"))
-                for tbl in ("connector_connections", "external_records", "connector_sync_jobs"):
-                    assert conn.execute(text(f"SELECT COUNT(*) FROM public.{tbl}")).scalar() == 0
+                for stmt in (
+                    "SELECT COUNT(*) FROM public.connector_connections",
+                    "SELECT COUNT(*) FROM public.external_records",
+                    "SELECT COUNT(*) FROM public.connector_sync_jobs",
+                ):
+                    assert conn.execute(text(stmt)).scalar() == 0
 
                 # Clinic 1 context sees only Clinic 1 rows and cannot write Clinic 2 rows
                 conn.execute(
                     text("SELECT set_config('app.current_clinic_id', :cid, true)"),
                     {"cid": str(c1_id)},
                 )
-                for tbl in ("connector_connections", "external_records", "connector_sync_jobs"):
-                    cids = conn.execute(
-                        text(f"SELECT clinic_id FROM public.{tbl}")
-                    ).scalars().all()
-                    assert cids == [c1_id]
+                for stmt in (
+                    "SELECT clinic_id FROM public.connector_connections",
+                    "SELECT clinic_id FROM public.external_records",
+                    "SELECT clinic_id FROM public.connector_sync_jobs",
+                ):
+                    assert conn.execute(text(stmt)).scalars().all() == [c1_id]
 
                 assert _try_nested(
                     conn,
@@ -480,14 +485,12 @@ def test_m2_connector_tables_rls_isolation_under_gfi_app_runtime():
                     text("SELECT set_config('app.current_clinic_id', :cid, true)"),
                     {"cid": str(c2_id)},
                 )
-                for tbl in ("connector_connections", "external_records", "connector_sync_jobs"):
-                    assert (
-                        conn.execute(
-                            text(f"SELECT COUNT(*) FROM public.{tbl} WHERE clinic_id = :cid"),
-                            {"cid": c1_id},
-                        ).scalar()
-                        == 0
-                    )
+                for stmt in (
+                    "SELECT COUNT(*) FROM public.connector_connections WHERE clinic_id = :cid",
+                    "SELECT COUNT(*) FROM public.external_records WHERE clinic_id = :cid",
+                    "SELECT COUNT(*) FROM public.connector_sync_jobs WHERE clinic_id = :cid",
+                ):
+                    assert conn.execute(text(stmt), {"cid": c1_id}).scalar() == 0
             finally:
                 tx.rollback()
     finally:
