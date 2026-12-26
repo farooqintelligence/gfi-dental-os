@@ -8,7 +8,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import bind_enterprise_admin, get_db
 from app.models.enterprise_saas import TenantEnterprise, EnterpriseContract
 from app.schemas.enterprise_saas import (
     TenantEnterpriseCreate,
@@ -45,12 +45,14 @@ def evaluate_compliance_flags(region: str, framework: str) -> RegionalCompliance
 
 def require_enterprise_admin(
     current_user: User = Depends(verify_active_clinic_user),
+    db: Session = Depends(get_db),
 ) -> User:
     if current_user.role != "SUPER_ADMIN":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Super-admin access is required for enterprise tenant records.",
         )
+    bind_enterprise_admin(db)
     return current_user
 
 
