@@ -495,3 +495,174 @@ def test_m2_connector_tables_rls_isolation_under_gfi_app_runtime():
                 tx.rollback()
     finally:
         owner_eng.dispose()
+@pytest.mark.postgres
+def test_m3_m4_governance_tables_rls_isolation_under_gfi_app_runtime():
+    """Verify M3/M4 governance tables enforce clinic-scoped RLS under gfi_app_runtime."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.models.governance import (
+        ActionVerification,
+        AgentDefinition,
+        ApprovalRequest,
+        WorkflowRun,
+    )
+
+    owner_eng = _owner_engine()
+    tag = uuid.uuid4().hex[:10]
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    try:
+        with owner_eng.connect() as conn:
+            tx = conn.begin()
+            try:
+                sess = Session(bind=conn)
+                c1 = Clinic(
+                    name=f"M4 RLS Clinic One {tag}",
+                    license_number=f"M4A-{tag[:6].upper()}",
+                    issuing_council="CI Dental Council",
+                    verification_status=VerificationStatus.VERIFIED,
+                    subscription_status="active",
+                )
+                c2 = Clinic(
+                    name=f"M4 RLS Clinic Two {tag}",
+                    license_number=f"M4B-{tag[:6].upper()}",
+                    issuing_council="CI Dental Council",
+                    verification_status=VerificationStatus.VERIFIED,
+                    subscription_status="active",
+                )
+                sess.add_all([c1, c2])
+                sess.flush()
+
+                a1 = AgentDefinition(
+                    clinic_id=c1.id,
+                    agent_key=f"recall-{tag}",
+                    display_name="Recall Agent",
+                    autonomy_tier="L3",
+                    allowed_tools_json=["recall.dispatch"],
+                    requires_approval_actions_json=["recall.dispatch"],
+                    enabled=True,
+                )
+                a2 = AgentDefinition(
+                    clinic_id=c2.id,
+                    agent_key=f"recall-{tag}",
+                    display_name="Recall Agent",
+                    autonomy_tier="L3",
+                    allowed_tools_json=["recall.dispatch"],
+                    requires_approval_actions_json=["recall.dispatch"],
+                    enabled=True,
+                )
+                sess.add_all([a1, a2])
+                sess.flush()
+
+                req1 = ApprovalRequest(
+                    clinic_id=c1.id,
+                    action_type="recall.dispatch",
+                    risk_level="high",
+                    target_entity_type="appointment",
+                    target_entity_id="1",
+                    idempotency_key=f"appr-c1-{tag}",
+                    status="pending",
+                    expires_at=now + timedelta(hours=24),
+                )
+                req2 = ApprovalRequest(
+                    clinic_id=c2.id,
+                    action_type="recall.dispatch",
+                    risk_level="high",
+                    target_entity_type="appointment",
+                    target_entity_id="2",
+                    idempotency_key=f"appr-c2-{tag}",
+                    status="pending",
+                    expires_at=now + timedelta(hours=24),
+                )
+                sess.add_all([req1, req2])
+                sess.flush()
+
+                run1 = WorkflowRun(
+                    clinic_id=c1.id,
+                    workflow_key="recall.dispatch",
+                    idempotency_key=f"wf-c1-{tag}",
+                    approval_request_id=req1.id,
+                    status="succeeded",
+                    autonomy_tier="L3",
+                    input_json={},
+                    output_json={},
+                )
+                run2 = WorkflowRun(
+                    clinic_id=c2.id,
+                    workflow_key="recall.dispatch",
+                    idempotency_key=f"wf-c2-{tag}",
+                    approval_request_id=req2.id,
+                    status="succeeded",
+                    autonomy_tier="L3",
+                    input_json={},
+                    output_json={},
+                )
+                sess.add_all([run1, run2])
+                sess.flush()
+
+                sess.add_all(
+                    [
+                        ActionVerification(
+                            clinic_id=c1.id,
+                            workflow_run_id=run1.id,
+                            entity_type="appointment",
+                            external_id=f"EXT-C1-{tag}",
+                            expected_status="Confirmed",
+                            observed_status="Confirmed",
+                            verified=True,
+                            details_json={},
+                        ),
+                        ActionVerification(
+                            clinic_id=c2.id,
+                            workflow_run_id=run2.id,
+                            entity_type="appointment",
+                            external_id=f"EXT-C2-{tag}",
+                            expected_status="Confirmed",
+                            observed_status="Confirmed",
+                            verified=True,
+                            details_json={},
+                        ),
+                    ]
+                )
+                sess.flush()
+                c1_id, c2_id = c1.id, c2.id
+
+                _switch_to_runtime_role(conn)
+
+                conn.execute(text("RESET app.current_clinic_id"))
+                for stmt in (
+                    "SELECT COUNT(*) FROM public.agent_definitions",
+                    "SELECT COUNT(*) FROM public.approval_requests",
+                    "SELECT COUNT(*) FROM public.workflow_runs",
+                    "SELECT COUNT(*) FROM public.action_verifications",
+                ):
+                    assert conn.execute(text(stmt)).scalar() == 0
+
+                conn.execute(
+                    text("SELECT set_config('app.current_clinic_id', :cid, true)"),
+                    {"cid": str(c1_id)},
+                )
+                for stmt in (
+                    "SELECT clinic_id FROM public.agent_definitions",
+                    "SELECT clinic_id FROM public.approval_requests",
+                    "SELECT clinic_id FROM public.workflow_runs",
+                    "SELECT clinic_id FROM public.action_verifications",
+                ):
+                    assert conn.execute(text(stmt)).scalars().all() == [c1_id]
+
+                assert _try_nested(
+                    conn,
+                    lambda: conn.execute(
+                        text(
+                            "INSERT INTO public.approval_requests "
+                            "(clinic_id, action_type, risk_level, target_entity_type, "
+                            " target_entity_id, idempotency_key, status, expires_at, created_at) "
+                            "VALUES (:cid, 'recall.dispatch', 'high', 'appointment', '9', "
+                            " :idem, 'pending', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                        ),
+                        {"cid": c2_id, "idem": f"cross-{tag}"},
+                    ),
+                ) == ("BLOCKED", "42501")
+            finally:
+                tx.rollback()
+    finally:
+        owner_eng.dispose()
