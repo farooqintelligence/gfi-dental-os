@@ -25,6 +25,7 @@ from app.services.governance import (
 from app.services.policy_engine import evaluate_policy
 
 from app.services.outbox_worker import (
+    get_outbox_metrics,
     list_dead_letter_outbox_events,
     replay_dead_letter_outbox_event,
 )
@@ -378,3 +379,22 @@ def replay_outbox_dead_letter_endpoint(
             detail="Outbox event not found for clinic.",
         )
     return _serialize_outbox_event(event)
+
+
+class OutboxMetricsResponse(BaseModel):
+    pending_count: int
+    due_pending_count: int
+    processing_count: int
+    published_count: int
+    failed_count: int
+    dead_letter_count: int
+    total_count: int
+    oldest_pending_age_seconds: float | None = None
+
+
+@router.get("/governance/outbox/metrics", response_model=OutboxMetricsResponse)
+def get_outbox_metrics_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(verify_active_clinic_admin),
+):
+    return OutboxMetricsResponse(**get_outbox_metrics(db, clinic_id=current_user.clinic_id))

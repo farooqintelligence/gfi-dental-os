@@ -257,3 +257,48 @@ def replay_dead_letter_outbox_event(
     db.commit()
     db.refresh(event)
     return event
+
+
+def get_outbox_metrics(db: Session, *, clinic_id: int) -> dict[str, int | float | None]:
+    """Return clinic-scoped outbox queue depth and oldest pending event lag."""
+    now = _utc_now()
+    rows = (
+        db.query(OutboxEvent.status, OutboxEvent.created_at, OutboxEvent.next_attempt_at)
+        .filter(OutboxEvent.clinic_id == clinic_id)
+        .all()
+    )
+
+    counts = {
+        "pending_count": 0,
+        "due_pending_count": 0,
+        "processing_count": 0,
+        "published_count": 0,
+        "failed_count": 0,
+        "dead_letter_count": 0,
+        "total_count": len(rows),
+    }
+    oldest_pending_created = None
+
+    for status_val, created_at, next_attempt_at in rows:
+        key = f"{status_val}_count"
+        if key in counts:
+            counts[key] += 1
+        if status_val == "pending":
+            if next_attempt_at is not None:
+                due_ts = next_attempt_at.replace(tzinfo=None)
+                if due_ts <= now.replace(tzinfo=None):
+                    counts["due_pending_count"] += 1
+            if created_at is not None:
+                created_naive = created_at.replace(tzinfo=None)
+                if oldest_pending_created is None or created_naive < oldest_pending_created:
+                    oldest_pending_created = created_naive
+
+    oldest_age_seconds: float | None = None
+    if oldest_pending_created is not None:
+        delta = (now.replace(tzinfo=None) - oldest_pending_created).total_seconds()
+        oldest_age_seconds = round(max(0.0, delta), 2)
+
+    return {
+        **counts,
+        "oldest_pending_age_seconds": oldest_age_seconds,
+    }
