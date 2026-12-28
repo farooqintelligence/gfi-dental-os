@@ -1,0 +1,177 @@
+"""Transactional outbox worker for asynchronous governed workflow execution.
+
+Polls ``outbox_events`` where ``status = 'pending'`` and ``next_attempt_at <= now()``,
+uses ``FOR UPDATE SKIP LOCKED`` on PostgreSQL, executes registered handlers idempotently,
+and transitions events to ``published``, retryable ``pending`` (with backoff), or
+``dead_letter`` once ``max_attempts`` is exhausted.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.models.governance import WorkflowRun
+from app.models.models import OutboxEvent
+from app.services.audit_log import record_audit_event
+
+OutboxHandler = Callable[[Session, OutboxEvent], dict[str, Any] | None]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _sanitize_error(exc: Exception) -> str:
+    msg = f"{type(exc).__name__}: {exc}".strip()
+    return msg[:500]
+
+
+def handle_workflow_execute(db: Session, event: OutboxEvent) -> dict[str, Any]:
+    """Execute a queued WorkflowRun referenced by an outbox event."""
+    run_id = int(event.aggregate_id)
+    run = (
+        db.query(WorkflowRun)
+        .filter(
+            WorkflowRun.clinic_id == event.clinic_id,
+            WorkflowRun.id == run_id,
+        )
+        .first()
+    )
+    if run is None:
+        raise ValueError(f"WorkflowRun {run_id} not found for clinic {event.clinic_id}")
+
+    if run.status in {"succeeded", "rejected"}:
+        return {"skipped": True, "status": run.status}
+
+    now = _utc_now()
+    run.status = "running"
+    if run.started_at is None:
+        run.started_at = now
+    db.flush()
+
+    output = dict(run.output_json or {})
+    output["worker_executed_at"] = now.isoformat()
+    output["outbox_event_id"] = event.event_id
+    output["outcome"] = "executed_async_worker"
+
+    run.status = "succeeded"
+    run.output_json = output
+    run.error_code = None
+    run.error_message = None
+    run.finished_at = now
+    db.flush()
+
+    record_audit_event(
+        db,
+        actor_id=None,
+        clinic_id=event.clinic_id,
+        action="governance.workflow.worker_completed",
+        entity_type="workflow_run",
+        entity_id=run.id,
+        metadata={"workflow_key": run.workflow_key, "event_id": event.event_id},
+    )
+    return {"workflow_run_id": run.id, "status": run.status}
+
+
+DEFAULT_OUTBOX_HANDLERS: dict[str, OutboxHandler] = {
+    "governance.workflow.execute": handle_workflow_execute,
+}
+
+
+def process_pending_outbox_events(
+    db: Session,
+    *,
+    clinic_id: int | None = None,
+    batch_size: int = 20,
+    max_attempts: int = 3,
+    base_backoff_seconds: int = 30,
+    handlers: dict[str, OutboxHandler] | None = None,
+) -> dict[str, int]:
+    """Claim and process due pending outbox events with bounded retries and DLQ."""
+    now = _utc_now()
+    handler_map = dict(DEFAULT_OUTBOX_HANDLERS)
+    if handlers:
+        handler_map.update(handlers)
+
+    query = db.query(OutboxEvent).filter(
+        OutboxEvent.status == "pending",
+        OutboxEvent.next_attempt_at <= now,
+    )
+    if clinic_id is not None:
+        query = query.filter(OutboxEvent.clinic_id == clinic_id)
+
+    query = query.order_by(OutboxEvent.next_attempt_at.asc(), OutboxEvent.id.asc()).limit(
+        max(1, batch_size)
+    )
+
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        query = query.with_for_update(skip_locked=True)
+
+    events = query.all()
+    stats = {"claimed": len(events), "published": 0, "retried": 0, "dead_lettered": 0}
+
+    for event in events:
+        event.status = "processing"
+        event.attempts = (event.attempts or 0) + 1
+        db.flush()
+
+        handler = handler_map.get(event.event_type)
+        try:
+            if handler is not None:
+                handler(db, event)
+            event.status = "published"
+            event.processed_at = _utc_now()
+            event.last_error = None
+            stats["published"] += 1
+        except Exception as exc:  # noqa: BLE001
+            sanitized = _sanitize_error(exc)
+            event.last_error = sanitized
+            if event.attempts >= max_attempts:
+                event.status = "dead_letter"
+                event.processed_at = _utc_now()
+                stats["dead_lettered"] += 1
+                if event.event_type == "governance.workflow.execute":
+                    _mark_workflow_run_failed(db, event, sanitized)
+            else:
+                backoff = base_backoff_seconds * (2 ** (event.attempts - 1))
+                event.status = "pending"
+                event.next_attempt_at = _utc_now() + timedelta(seconds=backoff)
+                stats["retried"] += 1
+        db.flush()
+
+    db.commit()
+    return stats
+
+
+def _mark_workflow_run_failed(db: Session, event: OutboxEvent, error_message: str) -> None:
+    try:
+        run_id = int(event.aggregate_id)
+    except (TypeError, ValueError):
+        return
+    run = (
+        db.query(WorkflowRun)
+        .filter(
+            WorkflowRun.clinic_id == event.clinic_id,
+            WorkflowRun.id == run_id,
+        )
+        .first()
+    )
+    if run is None:
+        return
+    run.status = "failed"
+    run.error_code = "OUTBOX_DEAD_LETTER"
+    run.error_message = error_message
+    run.finished_at = _utc_now()
+    record_audit_event(
+        db,
+        actor_id=None,
+        clinic_id=event.clinic_id,
+        action="governance.workflow.worker_failed",
+        entity_type="workflow_run",
+        entity_id=run.id,
+        metadata={"workflow_key": run.workflow_key, "event_id": event.event_id},
+    )
