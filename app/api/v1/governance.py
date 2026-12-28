@@ -24,6 +24,11 @@ from app.services.governance import (
 )
 from app.services.policy_engine import evaluate_policy
 
+from app.services.outbox_worker import (
+    list_dead_letter_outbox_events,
+    replay_dead_letter_outbox_event,
+)
+
 router = APIRouter(prefix="/api/v1", tags=["Governance & Intelligence"])
 
 
@@ -306,3 +311,70 @@ def verify_action_endpoint(
         "verified": rec.verified,
         "details": rec.details_json,
     }
+
+
+class OutboxDeadLetterResponse(BaseModel):
+    id: int
+    event_id: str
+    event_type: str
+    aggregate_type: str
+    aggregate_id: str
+    status: str
+    attempts: int
+    last_error: str | None = None
+    created_at: str | None = None
+    processed_at: str | None = None
+
+
+def _serialize_outbox_event(event) -> OutboxDeadLetterResponse:
+    return OutboxDeadLetterResponse(
+        id=event.id,
+        event_id=event.event_id,
+        event_type=event.event_type,
+        aggregate_type=event.aggregate_type,
+        aggregate_id=str(event.aggregate_id),
+        status=event.status,
+        attempts=event.attempts,
+        last_error=event.last_error,
+        created_at=event.created_at.isoformat() if event.created_at else None,
+        processed_at=event.processed_at.isoformat() if event.processed_at else None,
+    )
+
+
+@router.get("/governance/outbox/dead-letters", response_model=list[OutboxDeadLetterResponse])
+def list_outbox_dead_letters_endpoint(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(verify_active_clinic_admin),
+):
+    events = list_dead_letter_outbox_events(
+        db,
+        clinic_id=current_user.clinic_id,
+        limit=limit,
+        offset=offset,
+    )
+    return [_serialize_outbox_event(ev) for ev in events]
+
+
+@router.post("/governance/outbox/{event_id}/replay", response_model=OutboxDeadLetterResponse)
+def replay_outbox_dead_letter_endpoint(
+    event_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(verify_active_clinic_admin),
+):
+    try:
+        event = replay_dead_letter_outbox_event(
+            db,
+            clinic_id=current_user.clinic_id,
+            actor_id=current_user.id,
+            event_id=event_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if event is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Outbox event not found for clinic.",
+        )
+    return _serialize_outbox_event(event)
