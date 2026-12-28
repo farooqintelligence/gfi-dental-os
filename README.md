@@ -1,15 +1,44 @@
 # GFI Dental OS
 
 ![CI](https://github.com/farooqintelligence/gfi-dental-os/actions/workflows/ci.yml/badge.svg)
-![Status](https://img.shields.io/badge/status-advanced%20prototype-orange)
 ![Backend](https://img.shields.io/badge/backend-FastAPI%20%7C%20Python%203.11-009688)
 ![Frontend](https://img.shields.io/badge/frontend-Next.js%2016%20%7C%20React%2019-000000)
+![Database](https://img.shields.io/badge/PostgreSQL%2017-RLS%20Enforced-336791)
 ![AI](https://img.shields.io/badge/AI-Gemini%202.5%20Flash%20%7C%20LangGraph-4285F4)
-![Database](https://img.shields.io/badge/DB-PostgreSQL%20%2B%20pgvector%20%7C%20SQLite-336791)
 
-**GFI Dental OS** is a multi-tenant, multi-agent AI operating system prototype for dental clinics and DSO (Dental Service Organization) groups. It pairs a **Next.js 16 (App Router) dashboard and same-origin BFF** with an **async FastAPI backend**, **SQLAlchemy + Alembic persistence**, **server-enforced `clinic_id` tenant isolation**, **RBAC**, and **structured Gemini-powered clinical/operational agent workflows**.
+**GFI Dental OS** is a multi-tenant AI Dental Operating System built for Dental Service Organizations (DSOs).
+It combines **FastAPI**, **Next.js 16**, **PostgreSQL 17 Row-Level Security**, and **LangGraph / Gemini** agent workflows behind strict JWT + RBAC tenant boundaries.
+Async governance execution runs through a crash-resilient **transactional outbox worker** with bounded retries, queue lag telemetry, single/bulk dead-letter replay, and PHI-safe audit logging.
 
 > **Scope & Safety Notice:** This repository is an **advanced engineering prototype**, not a production-certified clinical system. Never enter real patient information (PHI). External AI provider calls are blocked by default unless `ALLOW_EXTERNAL_AI_DATA_EGRESS=true` is explicitly set, and demo mode returns clearly labeled synthetic/deterministic outputs. Review [SECURITY.md](./SECURITY.md) before any deployment or external use.
+
+---
+
+## 90-Second Architecture & Live Demo
+
+[Watch 90-Second Demo Video](LINK_HERE)
+
+---
+
+## Executive Architecture
+
+```mermaid
+flowchart LR
+    UI["Next.js Dashboard"] -->|"HttpOnly BFF + CSRF"| API["FastAPI Multi-Tenant API (JWT + RBAC)"]
+    API -->|"app.current_clinic_id"| DB[("PostgreSQL 17 (RLS Enforced)")]
+    DB -->|"FOR UPDATE SKIP LOCKED"| Worker["Transactional Outbox Worker (SKIP LOCKED)"]
+    Worker -->|"Retries Exhausted / Ops Recovery"| DLQ["DLQ Replay & Audit Log"]
+    DLQ -->|"Re-queue & Governance Audit"| DB
+```
+
+## Verified Production Signals
+
+| Signal | Verified Scope | Evidence |
+|---|---|---|
+| **191+ Automated Tests** | Unit, API, tenant isolation, worker & DLQ replay (`191 passed, 5 skipped` offline suite) | `tests/`, `.github/workflows/ci.yml` |
+| **Live PostgreSQL 17 RLS** | Cross-tenant isolation verified against non-owner `NOBYPASSRLS` role (`gfi_app_runtime`) | `postgres-rls` CI job, `alembic/` |
+| **Transactional Outbox + DLQ** | Single & bulk replay, queue lag metrics, linked `WorkflowRun` reset, immutable audit trail | `app/services/outbox_worker.py`, `app/api/v1/governance.py`, `frontend/components/OutboxOpsPanel.tsx` |
+| **Security Gates** | Ruff (`--select S`) + Bandit (`-ll`) clean in CI, plus Next.js ESLint, `tsc --noEmit`, and production build | `.github/workflows/ci.yml`, `frontend/` |
 
 ![GFI Dental OS sign-in screen](./docs/gfi-login.png)
 
@@ -124,7 +153,7 @@ gfi-dental-os/
 ├── data/                       # Synthetic SOPs (01-06) & 30-query offline RAG eval set (no real PHI)
 ├── docs/                       # Architecture, workforce, DB recovery docs, and UI preview
 ├── scripts/                    # Quickstart, dev, seed, test, DB backup, eval_rag.py, and manual/ smoke scripts
-├── tests/                      # Pytest suite (142 passing offline tests (1 skipped Postgres gate): security, auth lifecycle, egress, RAG + 30-query eval, LangGraph, workforce)
+├── tests/                      # Pytest suite (191 passed, 5 skipped offline tests: security, auth lifecycle, egress, RAG + 30-query eval, LangGraph, outbox worker & DLQ replay, workforce)
 ├── .dockerignore               # Excludes secrets, DBs, VCS, and build artifacts from Docker context
 ├── .env.example                # Environment variable template (zero secrets)
 ├── Dockerfile                  # Non-root Python 3.11 container with HEALTHCHECK (port 10000 / $PORT)
@@ -211,7 +240,7 @@ Migration chain: `20260101_baseline_core` → `20260201_add_audit_logs` → `202
 Run checks locally (pytest is isolated from `.env` and blocks live remote DB access via `tests/conftest.py`):
 
 ```bash
-.\.venv\Scripts\python.exe -m pytest            # Backend isolated suite (142 passed, 1 skipped on main @ 46f849f)
+.\.venv\Scripts\python.exe -m pytest            # Backend isolated suite (191 passed, 5 skipped)
 npm run lint                                    # Frontend ESLint
 npm run typecheck                               # Frontend TypeScript check (tsc --noEmit)
 npm run build --prefix frontend -- --webpack    # Production Next.js build (--webpack on Windows)
