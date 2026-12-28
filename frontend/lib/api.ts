@@ -442,6 +442,89 @@ export async function submitFleetSyncBatch(
   return payload as FleetSyncBatchResponse;
 }
 
+export interface OutboxMetrics {
+  pending_count: number;
+  due_pending_count: number;
+  processing_count: number;
+  published_count: number;
+  failed_count: number;
+  dead_letter_count: number;
+  total_count: number;
+  oldest_pending_age_seconds: number | null;
+}
+
+export interface OutboxDeadLetterEvent {
+  id: number;
+  event_id: string;
+  event_type: string;
+  aggregate_type: string;
+  aggregate_id: string;
+  status: string;
+  attempts: number;
+  last_error: string | null;
+  created_at: string | null;
+  processed_at: string | null;
+}
+
+export interface OutboxBulkReplayResponse {
+  replayed_count: number;
+  event_ids: string[];
+}
+
+async function outboxRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiFetch(`${API_BASE_URL}/api/v1/governance/outbox${path}`, {
+    ...init,
+    headers: {
+      ...init.headers,
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    cache: 'no-store',
+  });
+  const payload = await response.json().catch(() => null) as T | { detail?: string } | null;
+  if (response.status === 401) {
+    throw new ApiError('Your session expired. Sign in again.', 401);
+  }
+  if (!response.ok) {
+    const detail = payload && typeof payload === 'object' && 'detail' in payload ? payload.detail : undefined;
+    throw new ApiError(detail ?? 'Outbox request failed.', response.status);
+  }
+  return payload as T;
+}
+
+export function getOutboxMetrics(): Promise<OutboxMetrics> {
+  return outboxRequest<OutboxMetrics>('/metrics');
+}
+
+export function getOutboxDeadLetters(limit = 50, offset = 0): Promise<OutboxDeadLetterEvent[]> {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+  return outboxRequest<OutboxDeadLetterEvent[]>(`/dead-letters?${params.toString()}`);
+}
+
+export function replayOutboxDeadLetter(eventId: string): Promise<OutboxDeadLetterEvent> {
+  return outboxRequest<OutboxDeadLetterEvent>(`/${encodeURIComponent(eventId)}/replay`, {
+    method: 'POST',
+  });
+}
+
+export function replayAllOutboxDeadLetters(
+  params: { event_type?: string | null; limit?: number } = {},
+): Promise<OutboxBulkReplayResponse> {
+  const body: { event_type?: string; limit: number } = {
+    limit: params.limit ?? 50,
+  };
+  const trimmedEventType = params.event_type?.trim();
+  if (trimmedEventType) {
+    body.event_type = trimmedEventType;
+  }
+  return outboxRequest<OutboxBulkReplayResponse>('/dead-letters/replay-all', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
 export const agentApi = {
   // Agents
   triggerInsuranceAgent: (clinicId: number, treatmentPlanId: number) =>
