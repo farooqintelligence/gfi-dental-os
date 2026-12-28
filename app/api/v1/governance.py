@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,7 @@ from app.services.policy_engine import evaluate_policy
 from app.services.outbox_worker import (
     get_outbox_metrics,
     list_dead_letter_outbox_events,
+    replay_all_dead_letter_outbox_events,
     replay_dead_letter_outbox_event,
 )
 
@@ -356,6 +357,50 @@ def list_outbox_dead_letters_endpoint(
         offset=offset,
     )
     return [_serialize_outbox_event(ev) for ev in events]
+
+
+class OutboxBulkReplayRequest(BaseModel):
+    event_type: str | None = Field(default=None, max_length=120)
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+class OutboxBulkReplayResponse(BaseModel):
+    replayed_count: int
+    event_ids: list[str]
+
+
+@router.post(
+    "/governance/outbox/dead-letters/replay-all",
+    response_model=OutboxBulkReplayResponse,
+)
+def replay_all_outbox_dead_letters_endpoint(
+    payload: OutboxBulkReplayRequest | None = Body(default=None),
+    event_type: str | None = Query(default=None, max_length=120),
+    limit: int | None = Query(default=None, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(verify_active_clinic_admin),
+):
+    resolved_event_type = (
+        payload.event_type
+        if payload is not None and "event_type" in payload.model_fields_set
+        else event_type
+    )
+    resolved_limit = (
+        payload.limit
+        if payload is not None and "limit" in payload.model_fields_set
+        else (limit if limit is not None else 50)
+    )
+    events = replay_all_dead_letter_outbox_events(
+        db,
+        clinic_id=current_user.clinic_id,
+        actor_id=current_user.id,
+        event_type=resolved_event_type,
+        limit=resolved_limit,
+    )
+    return OutboxBulkReplayResponse(
+        replayed_count=len(events),
+        event_ids=[ev.event_id for ev in events],
+    )
 
 
 @router.post("/governance/outbox/{event_id}/replay", response_model=OutboxDeadLetterResponse)

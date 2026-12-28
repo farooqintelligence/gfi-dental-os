@@ -198,30 +198,14 @@ def list_dead_letter_outbox_events(
     )
 
 
-def replay_dead_letter_outbox_event(
+def _reset_outbox_event_for_replay(
     db: Session,
     *,
     clinic_id: int,
-    actor_id: int,
-    event_id: str,
-) -> OutboxEvent | None:
-    """Re-queue a clinic-scoped dead-lettered outbox event and record an audit trail."""
-    event = (
-        db.query(OutboxEvent)
-        .filter(
-            OutboxEvent.clinic_id == clinic_id,
-            OutboxEvent.event_id == event_id,
-        )
-        .first()
-    )
-    if event is None:
-        return None
-    if event.status != "dead_letter":
-        raise ValueError(
-            f"Outbox event {event_id} cannot be replayed from status '{event.status}'."
-        )
-
-    now = _utc_now()
+    event: OutboxEvent,
+    now: datetime,
+) -> None:
+    """Reset a dead-lettered outbox event (and linked failed WorkflowRun) for replay."""
     event.status = "pending"
     event.attempts = 0
     event.last_error = None
@@ -245,6 +229,32 @@ def replay_dead_letter_outbox_event(
                 run.error_message = None
                 run.finished_at = None
 
+
+def replay_dead_letter_outbox_event(
+    db: Session,
+    *,
+    clinic_id: int,
+    actor_id: int,
+    event_id: str,
+) -> OutboxEvent | None:
+    """Re-queue a clinic-scoped dead-lettered outbox event and record an audit trail."""
+    event = (
+        db.query(OutboxEvent)
+        .filter(
+            OutboxEvent.clinic_id == clinic_id,
+            OutboxEvent.event_id == event_id,
+        )
+        .first()
+    )
+    if event is None:
+        return None
+    if event.status != "dead_letter":
+        raise ValueError(
+            f"Outbox event {event_id} cannot be replayed from status '{event.status}'."
+        )
+
+    _reset_outbox_event_for_replay(db, clinic_id=clinic_id, event=event, now=_utc_now())
+
     record_audit_event(
         db,
         actor_id=actor_id,
@@ -257,6 +267,58 @@ def replay_dead_letter_outbox_event(
     db.commit()
     db.refresh(event)
     return event
+
+
+def replay_all_dead_letter_outbox_events(
+    db: Session,
+    *,
+    clinic_id: int,
+    actor_id: int,
+    event_type: str | None = None,
+    limit: int = 50,
+) -> list[OutboxEvent]:
+    """Atomically re-queue clinic-scoped dead-lettered outbox events oldest first."""
+    if limit <= 0:
+        return []
+
+    query = db.query(OutboxEvent).filter(
+        OutboxEvent.clinic_id == clinic_id,
+        OutboxEvent.status == "dead_letter",
+    )
+    if event_type is not None:
+        query = query.filter(OutboxEvent.event_type == event_type)
+
+    query = query.order_by(OutboxEvent.created_at.asc(), OutboxEvent.id.asc()).limit(limit)
+
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        query = query.with_for_update(skip_locked=True)
+
+    events = query.all()
+    if not events:
+        return []
+
+    now = _utc_now()
+    for event in events:
+        _reset_outbox_event_for_replay(db, clinic_id=clinic_id, event=event, now=now)
+
+    record_audit_event(
+        db,
+        actor_id=actor_id,
+        clinic_id=clinic_id,
+        action="governance.outbox.bulk_replayed",
+        entity_type="outbox_event",
+        entity_id=None,
+        metadata={
+            "replayed_count": len(events),
+            "event_ids": [event.event_id for event in events],
+            "event_type": event_type,
+        },
+    )
+    db.commit()
+    for event in events:
+        db.refresh(event)
+    return events
 
 
 def get_outbox_metrics(db: Session, *, clinic_id: int) -> dict[str, int | float | None]:
