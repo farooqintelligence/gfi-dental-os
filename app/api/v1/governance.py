@@ -74,6 +74,7 @@ class WorkflowRunRequest(BaseModel):
     approval_request_id: int | None = None
     connection_id: int | None = None
     tenant_egress_allowed: bool = False
+    async_execution: bool = False
     input_payload: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -263,6 +264,7 @@ def create_workflow_run_endpoint(
         environment=get_app_environment(),
         external_egress_allowed=external_ai_egress_enabled() and payload.tenant_egress_allowed,
         connector_healthy=connector_healthy,
+        async_execution=payload.async_execution,
     )
     return _serialize_run(run, replayed=replayed)
 

@@ -222,6 +222,7 @@ def start_workflow_run(
     patient_consent_verified: bool = True,
     external_egress_allowed: bool = False,
     connector_healthy: bool = True,
+    async_execution: bool = False,
 ) -> tuple[WorkflowRun, bool]:
     existing = (
         db.query(WorkflowRun)
@@ -281,6 +282,14 @@ def start_workflow_run(
                 "approval_required": True,
                 "approval_status": approval.status if approval else "missing",
             }
+        elif async_execution:
+            run.status = "queued"
+            run.finished_at = None
+            run.output_json = {
+                "policy": policy.to_dict(),
+                "approval_request_id": approval.id,
+                "outcome": "queued_for_worker",
+            }
         else:
             run.status = "succeeded"
             run.finished_at = now
@@ -289,6 +298,13 @@ def start_workflow_run(
                 "approval_request_id": approval.id,
                 "outcome": "executed_with_approval",
             }
+    elif async_execution:
+        run.status = "queued"
+        run.finished_at = None
+        run.output_json = {
+            "policy": policy.to_dict(),
+            "outcome": "queued_for_worker",
+        }
     else:
         run.status = "succeeded"
         run.finished_at = now
@@ -297,11 +313,16 @@ def start_workflow_run(
             "outcome": "executed_bounded",
         }
 
+    outbox_event_type = (
+        "governance.workflow.execute"
+        if run.status == "queued"
+        else "governance.workflow.recorded"
+    )
     enqueue_outbox_event(
         db,
         clinic_id=clinic_id,
         event_id=f"wf-run-{clinic_id}-{run.id}-{uuid.uuid4().hex[:8]}",
-        event_type="governance.workflow.recorded",
+        event_type=outbox_event_type,
         aggregate_type="workflow_run",
         aggregate_id=run.id,
         payload={"workflow_key": run.workflow_key, "status": run.status},
