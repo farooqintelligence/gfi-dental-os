@@ -175,3 +175,85 @@ def _mark_workflow_run_failed(db: Session, event: OutboxEvent, error_message: st
         entity_id=run.id,
         metadata={"workflow_key": run.workflow_key, "event_id": event.event_id},
     )
+
+
+def list_dead_letter_outbox_events(
+    db: Session,
+    *,
+    clinic_id: int,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[OutboxEvent]:
+    """Return clinic-scoped dead-lettered outbox events ordered newest first."""
+    return (
+        db.query(OutboxEvent)
+        .filter(
+            OutboxEvent.clinic_id == clinic_id,
+            OutboxEvent.status == "dead_letter",
+        )
+        .order_by(OutboxEvent.created_at.desc(), OutboxEvent.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+
+def replay_dead_letter_outbox_event(
+    db: Session,
+    *,
+    clinic_id: int,
+    actor_id: int,
+    event_id: str,
+) -> OutboxEvent | None:
+    """Re-queue a clinic-scoped dead-lettered outbox event and record an audit trail."""
+    event = (
+        db.query(OutboxEvent)
+        .filter(
+            OutboxEvent.clinic_id == clinic_id,
+            OutboxEvent.event_id == event_id,
+        )
+        .first()
+    )
+    if event is None:
+        return None
+    if event.status != "dead_letter":
+        raise ValueError(
+            f"Outbox event {event_id} cannot be replayed from status '{event.status}'."
+        )
+
+    now = _utc_now()
+    event.status = "pending"
+    event.attempts = 0
+    event.last_error = None
+    event.processed_at = None
+    event.next_attempt_at = now
+
+    if event.event_type == "governance.workflow.execute" and event.aggregate_type == "workflow_run":
+        try:
+            run_id = int(event.aggregate_id)
+        except (TypeError, ValueError):
+            run_id = None
+        if run_id is not None:
+            run = (
+                db.query(WorkflowRun)
+                .filter(WorkflowRun.clinic_id == clinic_id, WorkflowRun.id == run_id)
+                .first()
+            )
+            if run is not None and run.status == "failed":
+                run.status = "queued"
+                run.error_code = None
+                run.error_message = None
+                run.finished_at = None
+
+    record_audit_event(
+        db,
+        actor_id=actor_id,
+        clinic_id=clinic_id,
+        action="governance.outbox.replayed",
+        entity_type="outbox_event",
+        entity_id=event.id,
+        metadata={"event_id": event.event_id, "event_type": event.event_type},
+    )
+    db.commit()
+    db.refresh(event)
+    return event
