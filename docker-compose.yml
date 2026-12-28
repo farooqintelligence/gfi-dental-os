@@ -13,7 +13,31 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_MIGRATION_PASSWORD:?Set POSTGRES_MIGRATION_PASSWORD in .env}
     ports:
       - "127.0.0.1:5432:5432"
-    volumes:
+      worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    environment:
+      ALLOW_EXTERNAL_AI_DATA_EGRESS: ${ALLOW_EXTERNAL_AI_DATA_EGRESS:-false}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_MIGRATION_USER:-gfi_migrator}:${POSTGRES_MIGRATION_PASSWORD:?Set POSTGRES_MIGRATION_PASSWORD in .env}@db:5432/${POSTGRES_DB:-gfi_dental}
+      REDIS_URL: redis://redis:6379/0
+      OUTBOX_POLL_INTERVAL_SECONDS: ${OUTBOX_POLL_INTERVAL_SECONDS:-2.0}
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
+    command: ["python", "scripts/run_outbox_worker.py"]
+    healthcheck:
+      disable: true
+
+volumes:
       - gfi_pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
