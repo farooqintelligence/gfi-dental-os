@@ -4,13 +4,14 @@ import React, { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import ProfessionalOdontogram from './components/ProfessionalOdontogram';
-import { Activity, Brain, Calendar, ShieldCheck, Users, Sparkles, Send, Layers, Grid, PhoneCall, ReceiptText, Truck, LogOut, Menu, X } from 'lucide-react';
+import { Activity, Brain, Calendar, ShieldCheck, Users, Sparkles, Send, Layers, Grid, PhoneCall, ReceiptText, Truck, LogOut, Menu, X, RotateCcw } from 'lucide-react';
 import { getCurrentSession, getTelephonyCallLogs, logoutUser, type AuthenticatedSession, type TelephonyCallLog } from '../../lib/api';
 import ECAHWorkflowPanel from '../../components/ECAHWorkflowPanel';
 import ClaimsClearinghousePanel from '../../components/ClaimsClearinghousePanel';
 import FleetSyncDashboard from '../../components/FleetSyncDashboard';
 import Odontogram from '../../components/Odontogram';
 import AgentControlPanel from '../../components/AgentControlPanel';
+import OutboxOpsPanel from '../../components/OutboxOpsPanel';
 
 export default function GFIDentalDashboard() {
   const router = useRouter();
@@ -109,6 +110,7 @@ export default function GFIDentalDashboard() {
     { name: 'Claims Clearinghouse', icon: ReceiptText, id: 'claims' },
     { name: 'Fleet & Offline Sync', icon: Truck, id: 'fleet' },
     { name: 'Live Agent Command Center', icon: ShieldCheck, id: 'agents' },
+    { name: 'Outbox & DLQ Ops', icon: RotateCcw, id: 'outbox' },
     { name: '32-Tooth State Odontogram', icon: Grid, id: 'interactive-odontogram' },
     { name: 'Practice Analytics', icon: Users, id: 'analytics' },
     { name: 'Architecture Matrix', icon: Layers, id: 'matrix' },
@@ -343,6 +345,7 @@ export default function GFIDentalDashboard() {
           {activeTab === 'ecah' && <ECAHWorkflowPanel />}
           {activeTab === 'claims' && <ClaimsClearinghousePanel />}
           {activeTab === 'fleet' && <FleetSyncDashboard />}
+          {activeTab === 'outbox' && <OutboxOpsPanel />}
           {activeTab === 'agents' && (
             <div className="space-y-6">
               <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
