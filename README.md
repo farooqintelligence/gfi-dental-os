@@ -16,7 +16,7 @@ Async governance execution runs through a crash-resilient **transactional outbox
 
 ## 90-Second Architecture & Live Demo
 
-[Watch 90-Second Demo Video](LINK_HERE)
+PASTE_GITHUB_ASSET_URL_HERE
 
 ---
 
