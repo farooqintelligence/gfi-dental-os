@@ -185,13 +185,7 @@ What `npm run quickstart` does:
 2. Creates `.venv/` and installs `requirements.txt`.
 3. Installs `frontend/` npm dependencies.
 4. Seeds synthetic local SQLite data and writes a per-install `GFI_DEMO_PASSWORD` to `.env`.
-5. Starts both FastAPI (`http://127.0.0.1:8000`) and Next.js (`http://localhost:3000`).
-
-Useful endpoints:
-- Frontend Dashboard: <http://localhost:3000>
-- API Health Check: <http://127.0.0.1:8000/api/health>
-- API Readiness Probe: <http://127.0.0.1:8000/ready>
-- OpenAPI Docs: <http://127.0.0.1:8000/docs>
+5. Starts both FastAPI and Next.js locally.
 
 Manual start (after installation):
 ```bash
