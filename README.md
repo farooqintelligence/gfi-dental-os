@@ -16,7 +16,7 @@ Async governance execution runs through a crash-resilient **transactional outbox
 
 ## 90-Second Architecture & Live Demo
 
-[? Watch 90-Second Architecture & Live Demo (1080p MP4)](docs/assets/gfi-dental-os-demo.mp4)
+[? Watch 90-Second Architecture & Live Demo (1080p MP4)](https://github.com/farooqintelligence/gfi-dental-os/raw/main/docs/assets/gfi-dental-os-demo.mp4)
 
 ---
 
