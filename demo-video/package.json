@@ -1,0 +1,23 @@
+{
+  "name": "gfi-dental-os-demo-video",
+  "version": "2.0.0",
+  "private": true,
+  "description": "1080p 5:15 flagship Remotion keynote and poster for GFI Dental OS",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "render": "remotion render src/index.ts GfiDentalOsDemo out/gfi-dental-os-keynote-5min.mp4 --codec=h264 --crf=22",
+    "poster": "remotion still src/index.ts GfiDentalOsPoster ../docs/assets/demo-poster.png"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.290",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.290"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "typescript": "^5.7.2"
+  }
+}
