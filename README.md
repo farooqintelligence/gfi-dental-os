@@ -14,11 +14,11 @@ Async governance execution runs through a crash-resilient **transactional outbox
 
 ---
 
-## 5:15 Architecture, Agentic Workflows & Vision Keynote
+## 12-Slide Executive Pitch Deck & 6:33 Narrated Briefing
 
-[![GFI Dental OS — Autoplaying Preview (Click for Full 5:15 HD Keynote)](./docs/assets/demo-preview.gif)](https://farooqintelligence.github.io/gfi-dental-os/)
+[![GFI Dental OS - 12-Slide Executive Pitch Deck & 6:33 Narrated Briefing](./docs/assets/demo-poster.png)](https://farooqintelligence.github.io/gfi-dental-os/)
 
-> **Full 5:15 HD Keynote (`1920×1080`, `30 FPS`, 8 chapters):** Render locally from [`demo-video/`](./demo-video/) with `npm run render`, or click the looping preview above to watch the full stream in-browser.
+> **Interactive 12-Slide Deck & 6:33 Narrated Briefing (9 acts, closed captions):** Click the poster above to step through manually (Left/Right arrow keys) or play the synced audio briefing in-browser. Covers competitive positioning, end-to-end workflows, verified architecture gates, and explicit roadmap.
 
 ---
 
