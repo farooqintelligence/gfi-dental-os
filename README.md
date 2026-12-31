@@ -14,11 +14,11 @@ Async governance execution runs through a crash-resilient **transactional outbox
 
 ---
 
-## 12-Slide Executive Pitch Deck & 6:33 Narrated Briefing
+## Executive Architecture Brief (10-Slide Interactive Deck)
 
-[![GFI Dental OS - 12-Slide Executive Pitch Deck & 6:33 Narrated Briefing](./docs/assets/demo-poster.png)](https://farooqintelligence.github.io/gfi-dental-os/)
+[![GFI Dental OS - Executive Architecture Brief](./docs/assets/demo-poster.png)](https://farooqintelligence.github.io/gfi-dental-os/)
 
-> **Interactive 12-Slide Deck & 6:33 Narrated Briefing (9 acts, closed captions):** Click the poster above to step through manually (Left/Right arrow keys) or play the synced audio briefing in-browser. Covers competitive positioning, end-to-end workflows, verified architecture gates, and explicit roadmap.
+> **Interactive 10-Slide Executive Brief (PDF-export ready):** Click above to open the live architecture deck covering competitive positioning, end-to-end system blueprints, PG17 Forced RLS, 8-node LangGraph governance, verified CI gates, and the 4-week non-PHI pilot roadmap.
 
 ---
 
